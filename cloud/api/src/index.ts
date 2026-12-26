@@ -830,6 +830,54 @@ export function createApp() {
     return c.json({ status: 'revoked', id: sessionId });
   });
 
+  // --- Remote Device Binding Command Queue (Home Owner Only; cleared immediately on Box delivery) ---
+  app.post('/api/v1/homes/:homeId/boxes/:boxId/commands', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const boxId = c.req.param('boxId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà mới có quyền kết nối thiết bị' }, 403);
+
+    const body = await readJson<{ type: string; payload: Record<string, unknown> }>(c.req);
+    const allowedTypes = new Set(['camera.bind_rtsp']);
+    if (!body.type || !allowedTypes.has(body.type) || !body.payload) {
+      return c.json({ error: 'INVALID_COMMAND', message: 'Loại lệnh cấu hình không được hỗ trợ' }, 400);
+    }
+
+    const box = await c.env.DB.prepare('SELECT id, telemetry_json FROM boxes WHERE id = ? AND home_id = ?')
+      .bind(boxId, homeId)
+      .first<{ id: string; telemetry_json: string }>();
+    if (!box) return c.json({ error: 'BOX_NOT_FOUND', message: 'Không tìm thấy Hugo Box' }, 404);
+
+    let current: Record<string, unknown> = {};
+    try {
+      current = JSON.parse(box.telemetry_json || '{}') as Record<string, unknown>;
+    } catch {
+      current = {};
+    }
+    const queue = Array.isArray(current.pending_commands) ? [...current.pending_commands] : [];
+    queue.push({ id: randomId(), type: body.type, payload: body.payload });
+    current.pending_commands = queue.slice(-10);
+
+    await c.env.DB.prepare(
+      "UPDATE boxes SET telemetry_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
+    )
+      .bind(JSON.stringify(current), box.id)
+      .run();
+
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      boxId: box.id,
+      action: `device.command.${body.type}`,
+      resource: `box:${box.id}`,
+      result: 'allow',
+      meta: { ip: body.payload.ip ?? '' }, // NEVER log passwords/credentials
+    });
+
+    return c.json({ status: 'queued', message: 'Đã gửi cấu hình xuống Hugo Box (xác minh trong ~10 giây)' });
+  });
+
   // --- Remote Read-Only LAN Scan Request (Home Owner / Member) ---
   app.post('/api/v1/homes/:homeId/boxes/:boxId/scan', requireAuth, async (c) => {
     const auth = c.get('auth');
@@ -891,9 +939,14 @@ export function createApp() {
       .bind(box.id)
       .first<{ telemetry_json: string }>();
     let scanRequested = false;
+    let pendingCommands: unknown[] = [];
     try {
-      const prev = JSON.parse(prevRow?.telemetry_json || '{}') as { scan_requested?: boolean };
+      const prev = JSON.parse(prevRow?.telemetry_json || '{}') as {
+        scan_requested?: boolean;
+        pending_commands?: unknown[];
+      };
       scanRequested = Boolean(prev.scan_requested);
+      if (Array.isArray(prev.pending_commands)) pendingCommands = prev.pending_commands;
     } catch {
       scanRequested = false;
     }
@@ -906,7 +959,8 @@ export function createApp() {
       telemetry: Record<string, unknown>;
     }>(c.req);
 
-    const nextTelemetry = { ...(body.telemetry ?? {}), scan_requested: false };
+    // Immediately clear delivered commands so credentials are NEVER retained on Cloud
+    const nextTelemetry = { ...(body.telemetry ?? {}), scan_requested: false, pending_commands: [] };
 
     await c.env.DB.prepare(
       `UPDATE boxes
@@ -930,7 +984,13 @@ export function createApp() {
       )
       .run();
 
-    return c.json({ status: 'ok', box_id: box.id, home_id: box.home_id, scan_requested: scanRequested });
+    return c.json({
+      status: 'ok',
+      box_id: box.id,
+      home_id: box.home_id,
+      scan_requested: scanRequested,
+      pending_commands: pendingCommands,
+    });
   });
 
   app.get('/api/v1/box/ws', async (c) => {

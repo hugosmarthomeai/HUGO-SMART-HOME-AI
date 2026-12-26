@@ -236,6 +236,36 @@ export function App() {
   const isShadowMode = !primaryBox || primaryBox.shadow_mode === 1;
 
   const [connectDevice, setConnectDevice] = useState<DiscoveredLanDevice | null>(null);
+  const [camName, setCamName] = useState('');
+  const [camVendor, setCamVendor] = useState('dahua_nvr');
+  const [camChannel, setCamChannel] = useState(1);
+  const [camUser, setCamUser] = useState('admin');
+  const [camPass, setCamPass] = useState('');
+  const [connecting, setConnecting] = useState(false);
+
+  const handleConnectCamera = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !activeHomeId || !primaryBox || !connectDevice) return;
+    setConnecting(true);
+    try {
+      const res = await hugoApi.sendBoxCommand(token, activeHomeId, primaryBox.id, 'camera.bind_rtsp', {
+        name: camName.trim() || `Camera ${connectDevice.ip}`,
+        ip: connectDevice.ip,
+        vendor: camVendor,
+        channel: camChannel,
+        username: camUser.trim(),
+        password: camPass,
+      });
+      setStatusMessage(res.message);
+      setCamPass('');
+      setConnectDevice(null);
+      setTimeout(() => refreshHomeDetail(), 12_000);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Không thể gửi cấu hình camera');
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   const boxTelemetry = useMemo(() => {
     if (!primaryBox?.telemetry_json) return null;
@@ -250,6 +280,15 @@ export function App() {
         scanned_at?: string;
         running_modules?: string[];
         go2rtc_online?: boolean;
+        configured_cameras?: Array<{
+          id: string;
+          name: string;
+          ip: string;
+          vendor: string;
+          channel: number;
+          status: string;
+          error?: string;
+        }>;
         discovered_devices?: DiscoveredLanDevice[];
         solar?: {
           online: boolean;
@@ -311,13 +350,25 @@ export function App() {
             ? 'Tài khoản'
             : 'Chưa đăng nhập';
 
+  const configuredCameras = boxTelemetry?.configured_cameras ?? [];
   const cameraSlots = useMemo(() => {
     const slots = [0, 1, 2, 3].map((idx) => {
+      const cfgCam = configuredCameras[idx];
+      if (cfgCam) {
+        return {
+          title: cfgCam.name,
+          status:
+            cfgCam.status === 'online'
+              ? `go2rtc Trực tuyến (${cfgCam.ip} · Kênh ${cfgCam.channel})`
+              : cfgCam.error || `Đã nạp go2rtc (${cfgCam.status})`,
+          dotClass: cfgCam.status === 'online' ? 'live' : 'lan',
+        };
+      }
       const cam = discoveredCameras[idx];
       if (cam) {
         return {
           title: `Camera LAN #${idx + 1} (${cam.ip})`,
-          status: 'Phát hiện cổng 554 · chưa gắn RTSP',
+          status: 'Phát hiện cổng 554 · bấm để kết nối',
           dotClass: 'lan',
         };
       }
@@ -328,7 +379,7 @@ export function App() {
       };
     });
     return slots;
-  }, [discoveredCameras]);
+  }, [configuredCameras, discoveredCameras]);
 
   return (
     <div className={`app ${navOpen ? 'nav-open' : ''} ${lightweightMode ? 'lightweight' : ''}`}>
@@ -535,7 +586,7 @@ export function App() {
                   <h2>
                     <HugoIcon name="camera" />
                     <span>
-                      Camera trực tiếp (0/{discoveredCameras.length})
+                      Camera trực tiếp ({configuredCameras.filter((c) => c.status === 'online').length}/{Math.max(configuredCameras.length, discoveredCameras.length)})
                     </span>
                   </h2>
                   <button type="button" className="text-btn" onClick={() => navigate('camera', 'camera')}>
@@ -1170,23 +1221,82 @@ export function App() {
                 Đóng
               </button>
             </div>
-            <p style={{ margin: '0 0 10px', fontSize: 13.5, color: 'var(--text-secondary)' }}>
-              Loại nhận diện: <strong>{connectDevice.category}</strong> · Driver đề xuất:{' '}
+            <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--text-secondary)' }}>
+              Loại: <strong>{connectDevice.category}</strong> · Driver:{' '}
               <span className="mono">{connectDevice.suggested_driver || 'generic'}</span>
             </p>
-            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
-              Theo chính sách bảo mật HUGO SMART HOME AI, hệ thống <strong>không tự dò mật khẩu mặc định</strong>.
-              {connectDevice.category === 'camera'
-                ? ' Để xem hình thật, cần cài go2rtc trên Hugo Box và cung cấp tài khoản RTSP chỉ đọc của camera/đầu ghi.'
-                : connectDevice.category === 'router' || connectDevice.category === 'network_or_iot'
-                  ? ' Để đọc danh sách thiết bị theo AP và roaming, cần cấu hình tài khoản chỉ đọc (SNMPv3 hoặc API Router/AP) trên Hugo Box.'
-                  : ' Thiết bị này cần cấu hình thông tin xác thực hợp lệ từ chủ nhà trên Hugo Box.'}
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="primary" onClick={() => setConnectDevice(null)}>
-                Đã hiểu
-              </button>
-            </div>
+
+            {connectDevice.category === 'camera' && primaryBox ? (
+              <form onSubmit={handleConnectCamera}>
+                <div className="field">
+                  <label htmlFor="cam-name">Tên camera hiển thị</label>
+                  <input
+                    id="cam-name"
+                    placeholder={`Ví dụ: Cổng chính (${connectDevice.ip})`}
+                    value={camName}
+                    onChange={(e) => setCamName(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.6fr', gap: 10 }}>
+                  <div className="field">
+                    <label htmlFor="cam-vendor">Hãng / Loại</label>
+                    <select id="cam-vendor" value={camVendor} onChange={(e) => setCamVendor(e.target.value)}>
+                      <option value="dahua_nvr">Đầu ghi Dahua NVR</option>
+                      <option value="dahua_ipc">Camera Dahua / Imou</option>
+                      <option value="hikvision">Camera / Đầu ghi Hikvision</option>
+                      <option value="onvif">ONVIF / RTSP chuẩn</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cam-ch">Kênh</label>
+                    <input
+                      id="cam-ch"
+                      type="number"
+                      min={1}
+                      max={16}
+                      value={camChannel}
+                      onChange={(e) => setCamChannel(Number(e.target.value) || 1)}
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cam-user">Tài khoản RTSP (ưu tiên quyền chỉ đọc)</label>
+                  <input id="cam-user" value={camUser} onChange={(e) => setCamUser(e.target.value)} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="cam-pass">Mật khẩu (chuyển thẳng xuống Hugo Box, không lưu trên Cloud)</label>
+                  <input
+                    id="cam-pass"
+                    type="password"
+                    value={camPass}
+                    onChange={(e) => setCamPass(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="secondary" onClick={() => setConnectDevice(null)}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="primary" disabled={connecting}>
+                    {connecting ? 'Đang gửi xuống Box...' : 'Kết nối & Xác minh go2rtc'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
+                  Theo chính sách bảo mật HUGO SMART HOME AI, hệ thống <strong>không tự dò mật khẩu mặc định</strong>.
+                  {connectDevice.category === 'router' || connectDevice.category === 'network_or_iot'
+                    ? ' Để đọc danh sách thiết bị theo AP và roaming, cần cấu hình tài khoản chỉ đọc (SNMPv3 hoặc API Router/AP) trên Hugo Box.'
+                    : ' Thiết bị này cần thông tin xác thực hợp lệ từ chủ nhà trên Hugo Box.'}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="button" className="primary" onClick={() => setConnectDevice(null)}>
+                    Đã hiểu
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

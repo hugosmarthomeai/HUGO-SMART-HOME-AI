@@ -11,6 +11,7 @@ from starlette.routing import Route
 
 from hugo_drivers.solar_solarman import discover_solarman_loggers, poll_deye_solarman_readonly
 from hugo_drivers.tv_readonly import probe_samsung_tv_readonly
+from .camera_manager import LocalCameraManager
 from .cloud_link import OutboundCloudLink
 from .config import EdgeSettings
 from .db import EdgeDatabase
@@ -20,10 +21,29 @@ from .lan_discovery import discover_lan_full
 def create_app(settings: EdgeSettings | None = None) -> Starlette:
     cfg = settings or EdgeSettings.from_env()
     db = EdgeDatabase(cfg.edge_db_path)
+    cam_mgr = LocalCameraManager(
+        config_path=cfg.edge_db_path.parent.parent / "configs" / "cameras.json",
+        go2rtc_api_url=cfg.go2rtc_api_url,
+    )
     last_scan: dict = {"subnet_cidr": "unknown", "scanned_at": None, "devices": []}
     cached_solar_logger: dict = {}
     last_solar: dict | None = None
     last_tv: dict | None = None
+
+    def _handle_cloud_commands(commands: list[dict]) -> None:
+        for cmd in commands:
+            if cmd.get("type") == "camera.bind_rtsp":
+                payload = cmd.get("payload") or {}
+                cam_mgr.bind_camera(
+                    camera_id=str(payload.get("camera_id") or f"cam_{payload.get('ip', '0').replace('.', '_')}_{payload.get('channel', 1)}"),
+                    name=str(payload.get("name") or f"Camera {payload.get('ip', '')}"),
+                    ip=str(payload.get("ip") or ""),
+                    vendor=str(payload.get("vendor") or "dahua_nvr"),
+                    username=str(payload.get("username") or ""),
+                    password=str(payload.get("password") or ""),
+                    channel=int(payload.get("channel") or 1),
+                    custom_sub_url=str(payload.get("custom_sub_url") or ""),
+                )
 
     def _poll_readonly_devices(devices: list[dict]) -> tuple[dict | None, dict | None]:
         nonlocal last_solar, last_tv
@@ -63,6 +83,7 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
         )
         cycle = 0
         force_scan = True
+        await asyncio.to_thread(cam_mgr.sync_all_to_go2rtc)
         while True:
             if cfg.box_serial and cfg.box_cloud_token:
                 if force_scan or cycle % 6 == 0:
@@ -99,10 +120,15 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                         "solar": solar_data,
                         "tv": tv_data,
                         "go2rtc_online": go2rtc_ok,
+                        "configured_cameras": cam_mgr.list_public_cameras(),
                     },
                 )
-                if ok and isinstance(res, dict) and res.get("scan_requested"):
-                    force_scan = True
+                if ok and isinstance(res, dict):
+                    if res.get("scan_requested"):
+                        force_scan = True
+                    pending = res.get("pending_commands")
+                    if isinstance(pending, list) and pending:
+                        await asyncio.to_thread(_handle_cloud_commands, pending)
                 cycle += 1
             await asyncio.sleep(10)
 

@@ -107,4 +107,9 @@ export const hugoApi = {
     request<{ status: string; message: string }>(`/api/v1/homes/${homeId}/boxes/${boxId}/scan`, {
       method: 'POST',
     }, token),
+  sendBoxCommand: (token: string, homeId: string, boxId: string, type: string, payload: Record<string, unknown>) =>
+    request<{ status: string; message: string }>(`/api/v1/homes/${homeId}/boxes/${boxId}/commands`, {
+      method: 'POST',
+      body: JSON.stringify({ type, payload }),
+    }, token),
 };
