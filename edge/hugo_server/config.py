@@ -26,6 +26,7 @@ class EdgeSettings:
     # Default Shadow Mode = True while legacy Hugo Server is still operating
     shadow_mode: bool = True
     box_serial: str = ""
+    box_cloud_token: str = ""
     cloud_api_base_url: str = "http://127.0.0.1:8787"
     go2rtc_api_url: str = "http://127.0.0.1:1984"
 
@@ -38,6 +39,7 @@ class EdgeSettings:
             edge_db_path=Path(os.getenv("EDGE_DB_PATH", "./data/hugo_edge.db")),
             shadow_mode=_env_bool("SHADOW_MODE", True),
             box_serial=os.getenv("BOX_SERIAL", ""),
+            box_cloud_token=os.getenv("BOX_CLOUD_TOKEN", ""),
             cloud_api_base_url=os.getenv("CLOUD_API_BASE_URL", "http://127.0.0.1:8787"),
             go2rtc_api_url=os.getenv("GO2RTC_API_URL", "http://127.0.0.1:1984"),
         )

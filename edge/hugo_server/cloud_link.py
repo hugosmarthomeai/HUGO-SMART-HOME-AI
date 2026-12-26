@@ -79,16 +79,21 @@ class OutboundCloudLink:
         self,
         running_modules: list[str] | None = None,
         active_errors: list[str] | None = None,
+        extra_telemetry: dict[str, Any] | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         if not self.box_serial or not self.box_token:
             return False, {"error": "BOX_UNPROVISIONED"}
+
+        telemetry = self.collect_telemetry(running_modules, active_errors).to_dict()
+        if extra_telemetry:
+            telemetry.update(extra_telemetry)
 
         payload = {
             "hardware_type": f"{platform.system().lower()}-{platform.machine().lower()}",
             "os_info": f"{platform.system()} {platform.release()}",
             "software_version": self.software_version,
             "shadow_mode": self.shadow_mode,
-            "telemetry": self.collect_telemetry(running_modules, active_errors).to_dict(),
+            "telemetry": telemetry,
         }
         headers = {
             "X-Box-Serial": self.box_serial,

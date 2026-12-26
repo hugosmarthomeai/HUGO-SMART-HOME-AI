@@ -16,7 +16,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { hugoApi, type HomeDetail, type HomeSummary, type UserProfile } from './api';
+import { hugoApi, type DiscoveredLanDevice, type HomeDetail, type HomeSummary, type UserProfile } from './api';
 import { HUGO_MODULES } from './modules';
 import { usePwaInstall } from './pwa';
 import { HomeBlueprint } from './components/HomeBlueprint';
@@ -193,10 +193,28 @@ export function App() {
   const activeBoxes = homeDetail?.boxes ?? [];
   const hasOnlineBox = activeBoxes.some((b) => b.status === 'online');
   const isShadowMode = activeBoxes.length === 0 || activeBoxes.some((b) => b.shadow_mode === 1);
+  const discoveredDevices = useMemo<DiscoveredLanDevice[]>(() => {
+    const out: DiscoveredLanDevice[] = [];
+    for (const b of activeBoxes) {
+      if (!b.telemetry_json) continue;
+      try {
+        const parsed = JSON.parse(b.telemetry_json) as { discovered_devices?: DiscoveredLanDevice[] };
+        if (Array.isArray(parsed.discovered_devices)) out.push(...parsed.discovered_devices);
+      } catch {
+        // ignore malformed telemetry
+      }
+    }
+    return out;
+  }, [activeBoxes]);
   const currentModuleDef = useMemo(
     () => HUGO_MODULES.find((m) => m.key === activeModule) ?? HUGO_MODULES[0],
     [activeModule]
   );
+
+  const refreshHomeDetail = () => {
+    if (!token || !activeHomeId) return;
+    hugoApi.getHomeDetail(token, activeHomeId).then(setHomeDetail).catch(() => {});
+  };
 
   return (
     <div className="app-shell">
@@ -464,8 +482,18 @@ export function App() {
               {[
                 { key: 'camera', title: 'Camera trực tiếp', state: 'Chưa gắn camera', note: 'Hỗ trợ go2rtc 1/4/8-9/16 luồng phụ' },
                 { key: 'smart_gate', title: 'Trạng thái cổng', state: 'Chưa cấu hình', note: 'Mặc định Shadow Mode an toàn' },
-                { key: 'network', title: 'Mạng gia đình', state: 'Chưa khảo sát', note: 'Theo dõi Router, AP, roaming, DNS' },
-                { key: 'logs', title: 'Nhật ký hoạt động', state: '0 sự kiện', note: 'Chỉ ghi nhận sự kiện thật từ hệ thống' },
+                {
+                  key: 'network',
+                  title: 'Mạng gia đình',
+                  state: discoveredDevices.length > 0 ? `${discoveredDevices.length} thiết bị LAN` : 'Chưa khảo sát',
+                  note: hasOnlineBox ? 'Đồng bộ trực tiếp từ Hugo Box' : 'Theo dõi Router, AP, roaming, DNS',
+                },
+                {
+                  key: 'devices',
+                  title: 'Hugo Box & Thiết bị',
+                  state: activeBoxes.length > 0 ? `${activeBoxes.length} Box (${hasOnlineBox ? 'Online' : 'Offline'})` : '0 Box',
+                  note: 'Chỉ hiển thị thiết bị thật từ Hugo Box',
+                },
               ].map((item) => (
                 <button
                   key={item.key}
@@ -476,13 +504,48 @@ export function App() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <strong style={{ fontSize: 14 }}>{item.title}</strong>
-                    <span className="badge">{item.state}</span>
+                    <span className={`badge ${item.key === 'network' && discoveredDevices.length > 0 ? 'cyan' : ''}`}>{item.state}</span>
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)' }}>{item.note}</p>
                 </button>
               ))}
             </div>
           </>
+        ) : (activeModule === 'network' || activeModule === 'devices') && discoveredDevices.length > 0 ? (
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <Wrench size={17} /> Thiết bị LAN thực tế từ Hugo Box ({discoveredDevices.length})
+              </h2>
+              <button type="button" className="btn" onClick={refreshHomeDetail}>
+                Làm mới từ Cloud
+              </button>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>Địa chỉ IP</th>
+                    <th style={{ padding: '8px 10px' }}>MAC</th>
+                    <th style={{ padding: '8px 10px' }}>Phân loại</th>
+                    <th style={{ padding: '8px 10px' }}>Cổng mở</th>
+                    <th style={{ padding: '8px 10px' }}>Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {discoveredDevices.map((d) => (
+                    <tr key={`${d.ip}-${d.mac}`} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                      <td className="mono" style={{ padding: '9px 10px' }}>{d.ip}</td>
+                      <td className="mono" style={{ padding: '9px 10px' }}>{d.mac}</td>
+                      <td style={{ padding: '9px 10px' }}>{d.category} <span style={{ color: 'var(--text-muted)' }}>({d.confidence})</span></td>
+                      <td className="mono" style={{ padding: '9px 10px' }}>{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
+                      <td style={{ padding: '9px 10px' }}><span className="badge cyan">{d.state}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         ) : (
           <section className="panel">
             <div className="panel-header">

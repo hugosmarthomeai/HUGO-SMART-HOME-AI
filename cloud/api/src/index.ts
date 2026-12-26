@@ -459,7 +459,7 @@ export function createApp() {
       .bind(homeId)
       .first();
     const boxes = await c.env.DB.prepare(
-      'SELECT id, serial, hardware_type, software_version, status, shadow_mode, last_seen_at FROM boxes WHERE home_id = ?'
+      'SELECT id, serial, hardware_type, os_info, software_version, status, shadow_mode, last_seen_at, telemetry_json FROM boxes WHERE home_id = ?'
     )
       .bind(homeId)
       .all();

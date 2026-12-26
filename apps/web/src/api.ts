@@ -16,6 +16,16 @@ export interface HomeSummary {
   role: 'home_owner' | 'member' | 'guest';
 }
 
+export interface DiscoveredLanDevice {
+  ip: string;
+  mac: string;
+  state: string;
+  interface: string;
+  category: string;
+  confidence: string;
+  open_ports: number[];
+}
+
 export interface HomeDetail {
   home: { id: string; name: string; timezone: string; address_label: string; status: string };
   membership: { role: string; permissions: Record<string, unknown> };
@@ -23,10 +33,12 @@ export interface HomeDetail {
     id: string;
     serial: string;
     hardware_type: string;
+    os_info?: string;
     software_version: string;
     status: string;
     shadow_mode: number;
     last_seen_at: string | null;
+    telemetry_json?: string;
   }>;
   entitlements: Array<{
     module_key: string;
