@@ -68,6 +68,7 @@ export const HUGO_NAV_GROUPS: NavGroupDef[] = [
     description: 'Thiết lập ngôi nhà, kích hoạt Hugo Box, Thông báo, Chế độ nhẹ, giao diện Sáng/Tối và Yêu thích.',
     subTabs: [
       { key: 'settings', label: 'Ngôi nhà & Hugo Box', description: 'Tạo ngôi nhà, nhập mã kích hoạt Box 1 lần và tùy chọn giao diện.' },
+      { key: 'integrations', label: 'Kết nối API & Cảnh báo', description: 'Gắn API Key AI (Gemini/OpenAI/OpenRouter), kênh đẩy cảnh báo (Telegram/Webhook/Zalo) và sinh API Key giám sát ngoài.' },
       { key: 'notifications', label: 'Thông báo', description: 'Kênh cảnh báo PWA Push, Zalo hợp lệ và chống làm phiền.' },
     ],
   },

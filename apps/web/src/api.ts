@@ -154,6 +154,32 @@ export interface AiAskResponse {
   timestamp: string;
 }
 
+export interface HomeIntegration {
+  id: string;
+  kind: 'ai_llm' | 'alert_telegram' | 'alert_webhook' | 'alert_zalo';
+  provider: string;
+  label: string;
+  endpoint_url: string;
+  model_name: string;
+  has_secret: boolean;
+  secret_hint: string;
+  extra: Record<string, unknown>;
+  enabled: boolean;
+  last_tested_at: string | null;
+  last_status: string;
+  updated_at: string;
+}
+
+export interface HomeApiKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes_json: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -252,4 +278,43 @@ export const hugoApi = {
       method: 'POST',
       body: JSON.stringify({ question }),
     }, token),
+  listIntegrations: (token: string, homeId: string) =>
+    request<{ integrations: HomeIntegration[] }>(`/api/v1/homes/${homeId}/integrations`, {}, token),
+  saveIntegration: (
+    token: string,
+    homeId: string,
+    kind: HomeIntegration['kind'],
+    payload: {
+      provider?: string;
+      label?: string;
+      endpoint_url?: string;
+      model_name?: string;
+      secret?: string;
+      extra?: Record<string, unknown>;
+      enabled?: boolean;
+    }
+  ) =>
+    request<{ status: string; kind: string; secret_hint: string }>(
+      `/api/v1/homes/${homeId}/integrations/${kind}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+  deleteIntegration: (token: string, homeId: string, kind: HomeIntegration['kind']) =>
+    request<{ status: string; kind: string }>(`/api/v1/homes/${homeId}/integrations/${kind}`, { method: 'DELETE' }, token),
+  testIntegration: (token: string, homeId: string, kind: HomeIntegration['kind']) =>
+    request<{ ok: boolean; status: string; detail: string }>(
+      `/api/v1/homes/${homeId}/integrations/${kind}/test`,
+      { method: 'POST' },
+      token
+    ),
+  listApiKeys: (token: string, homeId: string) =>
+    request<{ api_keys: HomeApiKey[] }>(`/api/v1/homes/${homeId}/api-keys`, {}, token),
+  createApiKey: (token: string, homeId: string, payload: { name: string; scopes: string[] }) =>
+    request<{ id: string; name: string; key_prefix: string; scopes: string[]; one_time_api_key: string }>(
+      `/api/v1/homes/${homeId}/api-keys`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+  revokeApiKey: (token: string, homeId: string, keyId: string) =>
+    request<{ status: string; id: string }>(`/api/v1/homes/${homeId}/api-keys/${keyId}`, { method: 'DELETE' }, token),
 };

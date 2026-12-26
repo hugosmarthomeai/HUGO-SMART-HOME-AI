@@ -417,4 +417,108 @@ describe('HUGO CLOUD API — Auth, Multi-Tenant Isolation & Box Activation', () 
     const logsBody = (await logsOk.json()) as { audit_logs: Array<{ action: string }> };
     expect(logsBody.audit_logs.some((l) => l.action === 'ai.assistant.ask')).toBe(true);
   });
+
+  it('encrypts home API integrations, enforces scoped external API keys, and revokes cleanly', async () => {
+    const { db } = createInMemoryD1();
+    const env = makeEnv(db);
+    const app = createApp();
+
+    const owner = await registerUser(app, env, '0909999901', 'OwnerPass91!', 'Chủ nhà API');
+    const outsider = await registerUser(app, env, '0909999902', 'Outsider92!', 'Người ngoài API');
+
+    const home = (await (
+      await app.request(
+        '/api/v1/homes',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.access_token}` },
+          body: JSON.stringify({ name: 'Nhà API Test' }),
+        },
+        env
+      )
+    ).json()) as { id: string };
+
+    // Save LLM integration with secret -> secret must never leak back in GET
+    const putRes = await app.request(
+      `/api/v1/homes/${home.id}/integrations/ai_llm`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.access_token}` },
+        body: JSON.stringify({
+          provider: 'gemini',
+          model_name: 'gemini-2.0-flash',
+          secret: 'AIzaSySuperSecretTestKey123456789',
+          enabled: true,
+        }),
+      },
+      env
+    );
+    expect(putRes.status).toBe(200);
+
+    const listRes = await app.request(
+      `/api/v1/homes/${home.id}/integrations`,
+      { headers: { Authorization: `Bearer ${owner.access_token}` } },
+      env
+    );
+    expect(listRes.status).toBe(200);
+    const listText = await listRes.text();
+    expect(listText).not.toContain('AIzaSySuperSecretTestKey123456789');
+    expect(listText).toContain('AIza••••6789');
+
+    // Outsider blocked from reading integrations
+    const outRes = await app.request(
+      `/api/v1/homes/${home.id}/integrations`,
+      { headers: { Authorization: `Bearer ${outsider.access_token}` } },
+      env
+    );
+    expect(outRes.status).toBe(403);
+
+    // Owner creates external API key with status.read scope
+    const keyRes = await app.request(
+      `/api/v1/homes/${home.id}/api-keys`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.access_token}` },
+        body: JSON.stringify({ name: 'Giám sát ngoài', scopes: ['status.read'] }),
+      },
+      env
+    );
+    expect(keyRes.status).toBe(201);
+    const keyData = (await keyRes.json()) as { id: string; one_time_api_key: string };
+    expect(keyData.one_time_api_key.startsWith('hugo_live_')).toBe(true);
+
+    // External status works with key, external alerts rejected (missing alerts.trigger scope)
+    const extStatus = await app.request(
+      '/api/v1/external/status',
+      { headers: { 'X-Hugo-Api-Key': keyData.one_time_api_key } },
+      env
+    );
+    expect(extStatus.status).toBe(200);
+
+    const extAlertDenied = await app.request(
+      '/api/v1/external/alerts',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hugo-Api-Key': keyData.one_time_api_key },
+        body: JSON.stringify({ message: 'Test' }),
+      },
+      env
+    );
+    expect(extAlertDenied.status).toBe(401);
+
+    // Revoke key -> external status immediately 401
+    const revRes = await app.request(
+      `/api/v1/homes/${home.id}/api-keys/${keyData.id}`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${owner.access_token}` } },
+      env
+    );
+    expect(revRes.status).toBe(200);
+
+    const extStatusAfter = await app.request(
+      '/api/v1/external/status',
+      { headers: { 'X-Hugo-Api-Key': keyData.one_time_api_key } },
+      env
+    );
+    expect(extStatusAfter.status).toBe(401);
+  });
 });

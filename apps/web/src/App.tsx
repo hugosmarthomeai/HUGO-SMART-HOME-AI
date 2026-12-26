@@ -12,6 +12,7 @@ import { AutomationView } from './components/AutomationView';
 import { CameraCenterView } from './components/CameraCenterView';
 import { HugoAiView } from './components/HugoAiView';
 import { HugoIcon } from './components/HugoIcon';
+import { IntegrationsView } from './components/IntegrationsView';
 import { MembersSupportLogsView } from './components/MembersSupportLogsView';
 import { NetworkDevicesView } from './components/NetworkDevicesView';
 import { ShortcutModal } from './components/ShortcutModal';
@@ -1072,7 +1073,16 @@ export function App() {
               </div>
             )}
 
-            {activeNav === 'settings' && (
+            {activeNav === 'settings' && activeSubTab === 'integrations' && (
+              <IntegrationsView
+                token={token}
+                homeId={activeHomeId}
+                isOwner={homeDetail?.membership.role === 'home_owner'}
+                onStatusMessage={setStatusMessage}
+              />
+            )}
+
+            {activeNav === 'settings' && activeSubTab !== 'integrations' && (
               <div className="panel" style={{ padding: 20, display: 'grid', gap: 18, gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
                 <div>
                   <h3 style={{ marginTop: 0 }}>Giao diện & Hiệu năng</h3>

@@ -133,3 +133,42 @@ export async function verifyJwt(token: string, secret: string): Promise<JwtPaylo
     return null;
   }
 }
+
+async function deriveAesKey(masterSecret: string): Promise<CryptoKey> {
+  const keyBytes = await crypto.subtle.digest('SHA-256', encoder.encode(`hugo-aes-v1:${masterSecret}`));
+  return crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptSecret(plaintext: string, masterSecret: string): Promise<string> {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const key = await deriveAesKey(masterSecret);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(plaintext));
+  return `v1$${toBase64Url(iv)}$${toBase64Url(new Uint8Array(cipherBuf))}`;
+}
+
+export async function decryptSecret(stored: string, masterSecret: string): Promise<string | null> {
+  if (!stored) return null;
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'v1') return null;
+  try {
+    const iv = fromBase64Url(parts[1]);
+    const cipherBytes = fromBase64Url(parts[2]);
+    const key = await deriveAesKey(masterSecret);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      cipherBytes as BufferSource
+    );
+    return new TextDecoder().decode(plainBuf);
+  } catch {
+    return null;
+  }
+}
+
+export function maskSecret(secret: string): string {
+  const s = secret.trim();
+  if (!s) return '';
+  if (s.length <= 8) return `${s.slice(0, 2)}••••`;
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+}

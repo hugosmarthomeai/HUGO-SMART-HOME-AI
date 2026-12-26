@@ -13,6 +13,11 @@ export function createInMemoryD1(): { db: D1Database; raw: DatabaseSync } {
     'utf-8'
   );
   raw.exec(migrationSql);
+  const migration2Sql = readFileSync(
+    resolve(process.cwd(), 'migrations/0002_integrations.sql'),
+    'utf-8'
+  );
+  raw.exec(migration2Sql);
 
   const db = {
     prepare(query: string) {

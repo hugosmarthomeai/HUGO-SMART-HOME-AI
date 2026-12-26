@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import {
+  decryptSecret,
+  encryptSecret,
   hashPassword,
+  maskSecret,
   verifyPassword,
   randomDigits,
   randomId,
@@ -670,12 +673,418 @@ export function createApp() {
       result: 'allow',
     });
 
+    // If the home has an enabled LLM integration, synthesize answer strictly grounded in live facts
+    const llmCfg = await c.env.DB.prepare(
+      "SELECT provider, endpoint_url, model_name, secret_enc FROM home_integrations WHERE home_id = ? AND kind = 'ai_llm' AND enabled = 1"
+    )
+      .bind(homeId)
+      .first<{ provider: string; endpoint_url: string; model_name: string; secret_enc: string }>();
+
+    if (llmCfg && llmCfg.secret_enc) {
+      const apiKey = await decryptSecret(llmCfg.secret_enc, getJwtSecret(c.env));
+      if (apiKey) {
+        const llmAnswer = await callConfiguredLlm(llmCfg.provider, llmCfg.endpoint_url, llmCfg.model_name, apiKey, q, lines.join('\n'));
+        if (llmAnswer) {
+          return c.json({
+            answer: llmAnswer,
+            grounded: true,
+            mode: `llm_${llmCfg.provider || 'custom'}`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
     return c.json({
       answer: lines.join('\n'),
       grounded: true,
       mode: 'local_verified_facts',
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // --- Home API Integrations (LLM, Alert Channels: Telegram / Webhook / Zalo) ---
+  const VALID_INTEGRATION_KINDS = new Set(['ai_llm', 'alert_telegram', 'alert_webhook', 'alert_zalo']);
+
+  app.get('/api/v1/homes/:homeId/integrations', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được xem cấu hình API tích hợp' }, 403);
+
+    const rows = await c.env.DB.prepare(
+      `SELECT id, kind, provider, label, endpoint_url, model_name, secret_hint, extra_json, enabled, last_tested_at, last_status, updated_at
+       FROM home_integrations WHERE home_id = ? ORDER BY kind ASC`
+    )
+      .bind(homeId)
+      .all<{
+        id: string;
+        kind: string;
+        provider: string;
+        label: string;
+        endpoint_url: string;
+        model_name: string;
+        secret_hint: string;
+        extra_json: string;
+        enabled: number;
+        last_tested_at: string | null;
+        last_status: string;
+        updated_at: string;
+      }>();
+
+    return c.json({
+      integrations: rows.results.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        provider: r.provider,
+        label: r.label,
+        endpoint_url: r.endpoint_url,
+        model_name: r.model_name,
+        has_secret: Boolean(r.secret_hint),
+        secret_hint: r.secret_hint,
+        extra: (() => {
+          try {
+            return JSON.parse(r.extra_json || '{}');
+          } catch {
+            return {};
+          }
+        })(),
+        enabled: r.enabled === 1,
+        last_tested_at: r.last_tested_at,
+        last_status: r.last_status,
+        updated_at: r.updated_at,
+      })),
+    });
+  });
+
+  app.put('/api/v1/homes/:homeId/integrations/:kind', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const kind = c.req.param('kind') ?? '';
+    if (!VALID_INTEGRATION_KINDS.has(kind)) {
+      return c.json({ error: 'INVALID_KIND', message: 'Loại tích hợp API không hợp lệ' }, 400);
+    }
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà mới có quyền cấu hình API' }, 403);
+
+    const body = await readJson<{
+      provider: string;
+      label: string;
+      endpoint_url: string;
+      model_name: string;
+      secret: string;
+      extra: Record<string, unknown>;
+      enabled: boolean;
+    }>(c.req);
+
+    const existing = await c.env.DB.prepare(
+      'SELECT id, secret_enc, secret_hint FROM home_integrations WHERE home_id = ? AND kind = ?'
+    )
+      .bind(homeId, kind)
+      .first<{ id: string; secret_enc: string; secret_hint: string }>();
+
+    const rawSecret = (body.secret ?? '').trim();
+    const secretEnc = rawSecret
+      ? await encryptSecret(rawSecret, getJwtSecret(c.env))
+      : existing?.secret_enc ?? '';
+    const secretHint = rawSecret ? maskSecret(rawSecret) : existing?.secret_hint ?? '';
+
+    const id = existing?.id ?? randomId();
+    await c.env.DB.prepare(
+      `INSERT INTO home_integrations
+         (id, home_id, kind, provider, label, endpoint_url, model_name, secret_enc, secret_hint, extra_json, enabled)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(home_id, kind) DO UPDATE SET
+         provider = excluded.provider,
+         label = excluded.label,
+         endpoint_url = excluded.endpoint_url,
+         model_name = excluded.model_name,
+         secret_enc = excluded.secret_enc,
+         secret_hint = excluded.secret_hint,
+         extra_json = excluded.extra_json,
+         enabled = excluded.enabled,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+    )
+      .bind(
+        id,
+        homeId,
+        kind,
+        (body.provider ?? '').trim().slice(0, 64),
+        (body.label ?? '').trim().slice(0, 128),
+        (body.endpoint_url ?? '').trim().slice(0, 512),
+        (body.model_name ?? '').trim().slice(0, 128),
+        secretEnc,
+        secretHint,
+        JSON.stringify(body.extra ?? {}),
+        body.enabled === false ? 0 : 1
+      )
+      .run();
+
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'integration.upsert',
+      resource: `integration:${kind}`,
+      result: 'allow',
+      meta: { provider: body.provider ?? '', has_secret: Boolean(secretHint) },
+    });
+
+    return c.json({ status: 'ok', kind, secret_hint: secretHint });
+  });
+
+  app.delete('/api/v1/homes/:homeId/integrations/:kind', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const kind = c.req.param('kind') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được xóa cấu hình API' }, 403);
+
+    await c.env.DB.prepare('DELETE FROM home_integrations WHERE home_id = ? AND kind = ?').bind(homeId, kind).run();
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'integration.delete',
+      resource: `integration:${kind}`,
+      result: 'allow',
+    });
+    return c.json({ status: 'deleted', kind });
+  });
+
+  app.post('/api/v1/homes/:homeId/integrations/:kind/test', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const kind = c.req.param('kind') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được kiểm thử tích hợp API' }, 403);
+
+    const cfg = await c.env.DB.prepare(
+      'SELECT provider, endpoint_url, model_name, secret_enc, extra_json FROM home_integrations WHERE home_id = ? AND kind = ?'
+    )
+      .bind(homeId, kind)
+      .first<{ provider: string; endpoint_url: string; model_name: string; secret_enc: string; extra_json: string }>();
+    if (!cfg) return c.json({ error: 'NOT_FOUND', message: 'Chưa cấu hình tích hợp này' }, 404);
+
+    const secret = cfg.secret_enc ? await decryptSecret(cfg.secret_enc, getJwtSecret(c.env)) : '';
+    let ok = false;
+    let detail = '';
+
+    if (kind === 'ai_llm') {
+      if (!secret) {
+        detail = 'Thiếu API Key LLM';
+      } else {
+        const reply = await callConfiguredLlm(
+          cfg.provider,
+          cfg.endpoint_url,
+          cfg.model_name,
+          secret,
+          'Trả lời đúng 1 câu ngắn xác nhận kết nối HUGO SMART HOME AI thành công.',
+          'Trạng thái kiểm thử kết nối API.'
+        );
+        ok = Boolean(reply);
+        detail = reply ? `Kết nối thành công: ${reply.slice(0, 140)}` : 'Không nhận được phản hồi hợp lệ từ nhà cung cấp AI (kiểm tra Key / Model / URL).';
+      }
+    } else {
+      const dispatched = await sendSingleAlert(kind, cfg.endpoint_url, secret || '', cfg.extra_json, {
+        title: 'HUGO SMART HOME AI — Kiểm tra kênh cảnh báo',
+        message: 'Đây là tin nhắn thử nghiệm từ hệ thống giám sát & cảnh báo HUGO SMART HOME AI.',
+        severity: 'info',
+        home_id: homeId,
+      });
+      ok = dispatched.ok;
+      detail = dispatched.detail;
+    }
+
+    await c.env.DB.prepare(
+      "UPDATE home_integrations SET last_tested_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_status = ? WHERE home_id = ? AND kind = ?"
+    )
+      .bind(ok ? 'ok' : 'error', homeId, kind)
+      .run();
+
+    return c.json({ ok, status: ok ? 'ok' : 'error', detail });
+  });
+
+  // --- Home External API Keys (For iPhone Shortcuts / OpenClaw / 3rd-party Monitoring & Alert Control) ---
+  const VALID_API_KEY_SCOPES = new Set(['status.read', 'alerts.trigger', 'box.scan', 'location.report']);
+
+  app.get('/api/v1/homes/:homeId/api-keys', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được xem danh sách API Key' }, 403);
+
+    const rows = await c.env.DB.prepare(
+      'SELECT id, name, key_prefix, scopes_json, last_used_at, revoked_at, created_at FROM home_api_keys WHERE home_id = ? ORDER BY created_at DESC LIMIT 30'
+    )
+      .bind(homeId)
+      .all();
+    return c.json({ api_keys: rows.results });
+  });
+
+  app.post('/api/v1/homes/:homeId/api-keys', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được tạo API Key' }, 403);
+
+    const body = await readJson<{ name: string; scopes: string[] }>(c.req);
+    const name = (body.name ?? '').trim();
+    if (!name || name.length < 2) {
+      return c.json({ error: 'INVALID_NAME', message: 'Vui lòng nhập tên gợi nhớ cho API Key' }, 400);
+    }
+    const scopes =
+      Array.isArray(body.scopes) && body.scopes.length > 0
+        ? body.scopes.filter((s) => VALID_API_KEY_SCOPES.has(s))
+        : ['status.read', 'alerts.trigger'];
+    if (scopes.length === 0) {
+      return c.json({ error: 'INVALID_SCOPES', message: 'Phạm vi quyền API Key không hợp lệ' }, 400);
+    }
+
+    const rawKey = `hugo_live_${randomToken(24)}`;
+    const prefix = rawKey.slice(0, 16);
+    const keyHash = await sha256Hex(rawKey);
+    const id = randomId();
+
+    await c.env.DB.prepare(
+      `INSERT INTO home_api_keys (id, home_id, name, key_prefix, key_hash, scopes_json, created_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, homeId, name.slice(0, 80), prefix, keyHash, JSON.stringify(scopes), auth.sub)
+      .run();
+
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'home.api_key.create',
+      resource: `api_key:${prefix}`,
+      result: 'allow',
+      meta: { scopes },
+    });
+
+    return c.json({ id, name, key_prefix: prefix, scopes, one_time_api_key: rawKey }, 201);
+  });
+
+  app.delete('/api/v1/homes/:homeId/api-keys/:keyId', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const keyId = c.req.param('keyId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà được thu hồi API Key' }, 403);
+
+    await c.env.DB.prepare(
+      "UPDATE home_api_keys SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND home_id = ? AND revoked_at IS NULL"
+    )
+      .bind(keyId, homeId)
+      .run();
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'home.api_key.revoke',
+      resource: `api_key:${keyId}`,
+      result: 'allow',
+    });
+    return c.json({ status: 'revoked', id: keyId });
+  });
+
+  // --- Machine-to-Machine External API (Authenticated by X-Hugo-Api-Key) ---
+  async function authenticateHomeApiKey(
+    db: D1Database,
+    rawKey: string | undefined,
+    requiredScope: string
+  ): Promise<{ id: string; home_id: string; scopes: string[] } | null> {
+    if (!rawKey || !rawKey.startsWith('hugo_live_')) return null;
+    const keyHash = await sha256Hex(rawKey.trim());
+    const row = await db
+      .prepare('SELECT id, home_id, scopes_json, revoked_at FROM home_api_keys WHERE key_hash = ?')
+      .bind(keyHash)
+      .first<{ id: string; home_id: string; scopes_json: string; revoked_at: string | null }>();
+    if (!row || row.revoked_at) return null;
+    let scopes: string[] = [];
+    try {
+      scopes = JSON.parse(row.scopes_json || '[]') as string[];
+    } catch {
+      scopes = [];
+    }
+    if (!scopes.includes(requiredScope)) return null;
+    await db
+      .prepare("UPDATE home_api_keys SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+      .bind(row.id)
+      .run();
+    return { id: row.id, home_id: row.home_id, scopes };
+  }
+
+  app.get('/api/v1/external/status', async (c) => {
+    const keyInfo = await authenticateHomeApiKey(c.env.DB, c.req.header('X-Hugo-Api-Key'), 'status.read');
+    if (!keyInfo) return c.json({ error: 'UNAUTHORIZED', message: 'API Key không hợp lệ hoặc thiếu quyền status.read' }, 401);
+
+    const home = await c.env.DB.prepare('SELECT id, name, status FROM homes WHERE id = ?')
+      .bind(keyInfo.home_id)
+      .first<{ id: string; name: string; status: string }>();
+    const boxes = await c.env.DB.prepare(
+      'SELECT id, serial, status, shadow_mode, last_seen_at, telemetry_json FROM boxes WHERE home_id = ?'
+    )
+      .bind(keyInfo.home_id)
+      .all<{ id: string; serial: string; status: string; shadow_mode: number; last_seen_at: string | null; telemetry_json: string }>();
+
+    return c.json({
+      home,
+      boxes: boxes.results.map((b) => {
+        let tel: Record<string, unknown> = {};
+        try {
+          tel = JSON.parse(b.telemetry_json || '{}') as Record<string, unknown>;
+        } catch {
+          tel = {};
+        }
+        return {
+          id: b.id,
+          serial: b.serial,
+          status: b.status,
+          shadow_mode: b.shadow_mode === 1,
+          last_seen_at: b.last_seen_at,
+          lan_device_count: Array.isArray(tel.discovered_devices) ? tel.discovered_devices.length : 0,
+          solar: tel.solar ?? null,
+          go2rtc_online: Boolean(tel.go2rtc_online),
+        };
+      }),
+    });
+  });
+
+  app.post('/api/v1/external/alerts', async (c) => {
+    const keyInfo = await authenticateHomeApiKey(c.env.DB, c.req.header('X-Hugo-Api-Key'), 'alerts.trigger');
+    if (!keyInfo) return c.json({ error: 'UNAUTHORIZED', message: 'API Key không hợp lệ hoặc thiếu quyền alerts.trigger' }, 401);
+
+    const body = await readJson<{ title: string; message: string; severity: string }>(c.req);
+    const title = (body.title ?? 'Cảnh báo HUGO SMART HOME AI').trim().slice(0, 120);
+    const message = (body.message ?? '').trim().slice(0, 600);
+    const severity = ['info', 'warning', 'critical'].includes(body.severity ?? '') ? body.severity! : 'warning';
+    if (!message) return c.json({ error: 'EMPTY_MESSAGE', message: 'Thiếu nội dung cảnh báo (message)' }, 400);
+
+    await writeAudit(c.env.DB, {
+      homeId: keyInfo.home_id,
+      action: 'external.alert.trigger',
+      resource: `api_key:${keyInfo.id}`,
+      result: 'allow',
+      meta: { title, severity },
+    });
+
+    const channels = await c.env.DB.prepare(
+      "SELECT kind, endpoint_url, secret_enc, extra_json FROM home_integrations WHERE home_id = ? AND kind IN ('alert_telegram','alert_webhook','alert_zalo') AND enabled = 1"
+    )
+      .bind(keyInfo.home_id)
+      .all<{ kind: string; endpoint_url: string; secret_enc: string; extra_json: string }>();
+
+    const deliveries: Array<{ kind: string; ok: boolean; detail: string }> = [];
+    for (const ch of channels.results) {
+      const secret = ch.secret_enc ? (await decryptSecret(ch.secret_enc, getJwtSecret(c.env))) ?? '' : '';
+      const r = await sendSingleAlert(ch.kind, ch.endpoint_url, secret, ch.extra_json, {
+        title,
+        message,
+        severity,
+        home_id: keyInfo.home_id,
+      });
+      deliveries.push({ kind: ch.kind, ...r });
+    }
+
+    return c.json({ status: 'dispatched', severity, deliveries });
   });
 
   app.post('/api/v1/homes/:homeId/boxes/activate', requireAuth, async (c) => {
@@ -1173,3 +1582,123 @@ export class BoxGateway {
 
 const app = createApp();
 export default app;
+
+async function callConfiguredLlm(
+  provider: string,
+  endpointUrl: string,
+  modelName: string,
+  apiKey: string,
+  question: string,
+  verifiedFacts: string
+): Promise<string | null> {
+  const systemPrompt =
+    'Bạn là trợ lý HUGO SMART HOME AI bằng tiếng Việt. Chỉ trả lời dựa trên DỮ LIỆU XÁC THỰC được cung cấp; tuyệt đối không bịa số liệu, không đoán mật khẩu và phân biệt rõ dữ liệu xác thực với suy luận.';
+  const userContent = `DỮ LIỆU XÁC THỰC:\n${verifiedFacts}\n\nCÂU HỎI CỦA CHỦ NHÀ:\n${question}`;
+
+  try {
+    if (provider === 'gemini') {
+      const model = (modelName || 'gemini-2.0-flash').trim();
+      const base = (endpointUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+      const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userContent }] }],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+    }
+
+    // OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, FreeLLMAPI, Custom)
+    const defaultBase =
+      provider === 'openrouter'
+        ? 'https://openrouter.ai/api/v1'
+        : provider === 'groq'
+          ? 'https://api.groq.com/openai/v1'
+          : 'https://api.openai.com/v1';
+    const base = (endpointUrl || defaultBase).replace(/\/+$/, '');
+    const model = (modelName || (provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gpt-4o-mini')).trim();
+    const res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+        temperature: 0.2,
+        max_tokens: 500,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendSingleAlert(
+  kind: string,
+  endpointUrl: string,
+  secret: string,
+  extraJson: string,
+  payload: { title: string; message: string; severity: string; home_id: string }
+): Promise<{ ok: boolean; detail: string }> {
+  let extra: Record<string, unknown> = {};
+  try {
+    extra = JSON.parse(extraJson || '{}') as Record<string, unknown>;
+  } catch {
+    extra = {};
+  }
+
+  try {
+    if (kind === 'alert_telegram') {
+      const chatId = String(extra.chat_id ?? '').trim();
+      if (!secret || !chatId) return { ok: false, detail: 'Thiếu Bot Token hoặc Chat ID Telegram' };
+      const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(secret)}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: `[${payload.severity.toUpperCase()}] ${payload.title}\n${payload.message}`,
+        }),
+      });
+      return res.ok
+        ? { ok: true, detail: 'Đã gửi cảnh báo Telegram thành công' }
+        : { ok: false, detail: `Telegram từ chối (HTTP ${res.status})` };
+    }
+
+    if (!endpointUrl.startsWith('https://') && !endpointUrl.startsWith('http://')) {
+      return { ok: false, detail: 'Endpoint URL phải bắt đầu bằng https:// hoặc http://' };
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (secret) headers.Authorization = `Bearer ${secret}`;
+    const res = await fetch(endpointUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        source: 'HUGO SMART HOME AI',
+        ...payload,
+        timestamp: new Date().toISOString(),
+      }),
+    });
+    return res.ok
+      ? { ok: true, detail: `Webhook nhận thành công (HTTP ${res.status})` }
+      : { ok: false, detail: `Webhook trả lỗi HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : 'Lỗi kết nối mạng' };
+  }
+}
