@@ -14,6 +14,8 @@ from .db import EdgeDatabase
 
 @dataclass
 class BoxTelemetry:
+    cpu_percent: int | None
+    ram_percent: int | None
     storage_free_gb: float
     storage_total_gb: float
     uptime_sec: int
@@ -23,6 +25,8 @@ class BoxTelemetry:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "cpu_percent": self.cpu_percent,
+            "ram_percent": self.ram_percent,
             "storage_free_gb": self.storage_free_gb,
             "storage_total_gb": self.storage_total_gb,
             "uptime_sec": self.uptime_sec,
@@ -30,6 +34,34 @@ class BoxTelemetry:
             "running_modules": self.running_modules,
             "active_errors": self.active_errors,
         }
+
+
+def _read_linux_ram_percent() -> int | None:
+    try:
+        meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+        vals: dict[str, int] = {}
+        for line in meminfo.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                vals[parts[0][:-1]] = int(parts[1])
+        total = vals.get("MemTotal", 0)
+        avail = vals.get("MemAvailable", 0)
+        if total > 0:
+            return max(0, min(100, round(((total - avail) / total) * 100)))
+    except OSError:
+        return None
+    return None
+
+
+def _read_linux_cpu_percent() -> int | None:
+    try:
+        load1 = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
+        import os
+
+        cpus = max(1, os.cpu_count() or 1)
+        return max(1, min(100, round((load1 / cpus) * 100)))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class OutboundCloudLink:
@@ -67,6 +99,8 @@ class OutboundCloudLink:
     ) -> BoxTelemetry:
         usage = shutil.disk_usage(self.data_dir if self.data_dir.exists() else Path("."))
         return BoxTelemetry(
+            cpu_percent=_read_linux_cpu_percent(),
+            ram_percent=_read_linux_ram_percent(),
             storage_free_gb=round(usage.free / (1024**3), 2),
             storage_total_gb=round(usage.total / (1024**3), 2),
             uptime_sec=int(time.monotonic() - self._started_at),

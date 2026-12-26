@@ -12,13 +12,13 @@ from starlette.routing import Route
 from .cloud_link import OutboundCloudLink
 from .config import EdgeSettings
 from .db import EdgeDatabase
-from .lan_discovery import discover_lan_neighbors
+from .lan_discovery import discover_lan_full
 
 
 def create_app(settings: EdgeSettings | None = None) -> Starlette:
     cfg = settings or EdgeSettings.from_env()
     db = EdgeDatabase(cfg.edge_db_path)
-    last_devices: list[dict] = []
+    last_scan: dict = {"subnet_cidr": "unknown", "scanned_at": None, "devices": []}
 
     async def _cloud_heartbeat_loop() -> None:
         link = OutboundCloudLink(
@@ -29,17 +29,31 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
             shadow_mode=cfg.shadow_mode,
             data_dir=cfg.edge_db_path.parent,
         )
+        cycle = 0
+        force_scan = True
         while True:
             if cfg.box_serial and cfg.box_cloud_token:
-                devices = await asyncio.to_thread(discover_lan_neighbors, probe_ports=True)
-                last_devices[:] = devices
-                await asyncio.to_thread(
+                if force_scan or cycle % 6 == 0:
+                    scan = await asyncio.to_thread(discover_lan_full)
+                    last_scan.clear()
+                    last_scan.update(scan)
+                    force_scan = False
+                devices = last_scan.get("devices", [])
+                ok, res = await asyncio.to_thread(
                     link.send_heartbeat,
                     running_modules=["edge_core", "network_discovery"],
                     active_errors=[],
-                    extra_telemetry={"discovered_devices": devices, "managed_devices": len(devices)},
+                    extra_telemetry={
+                        "subnet_cidr": last_scan.get("subnet_cidr"),
+                        "scanned_at": last_scan.get("scanned_at"),
+                        "discovered_devices": devices,
+                        "managed_devices": len(devices),
+                    },
                 )
-            await asyncio.sleep(25)
+                if ok and isinstance(res, dict) and res.get("scan_requested"):
+                    force_scan = True
+                cycle += 1
+            await asyncio.sleep(10)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette):
@@ -69,13 +83,15 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
 
     async def box_status(_request: Request) -> JSONResponse:
         home_id = db.get_identity("home_id", "")
+        devices = last_scan.get("devices", [])
         return JSONResponse(
             {
                 "serial": cfg.box_serial or db.get_identity("serial", "UNPROVISIONED"),
                 "provisioned": bool(home_id or cfg.box_serial),
                 "home_id": home_id or None,
                 "shadow_mode": cfg.shadow_mode,
-                "managed_devices": len(last_devices) or db.count_devices(),
+                "managed_devices": len(devices) or db.count_devices(),
+                "subnet_cidr": last_scan.get("subnet_cidr"),
                 "platform": {
                     "system": platform.system(),
                     "machine": platform.machine(),
@@ -86,11 +102,12 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
 
     async def list_modules(_request: Request) -> JSONResponse:
         """Return honest activation status for every module — never fake data."""
-        net_state = "active" if len(last_devices) > 0 else "inactive"
+        devices = last_scan.get("devices", [])
+        net_state = "active" if len(devices) > 0 else "inactive"
         return JSONResponse(
             {
                 "modules": [
-                    {"key": "network", "state": net_state, "reason": f"Đã phát hiện {len(last_devices)} thiết bị LAN" if last_devices else "Chưa khảo sát mạng"},
+                    {"key": "network", "state": net_state, "reason": f"Đã phát hiện {len(devices)} thiết bị LAN" if devices else "Chưa khảo sát mạng"},
                     {"key": "camera_security", "state": "inactive", "reason": "Chưa cấu hình camera"},
                     {"key": "smart_gate", "state": "inactive", "reason": "Chưa cấu hình cổng (Shadow Mode mặc định)"},
                     {"key": "hugo_ai", "state": "standby", "reason": "Sẵn sàng kết nối AI Provider Gateway"},
@@ -104,9 +121,10 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
         )
 
     async def lan_devices(_request: Request) -> JSONResponse:
-        devices = await asyncio.to_thread(discover_lan_neighbors, probe_ports=True)
-        last_devices[:] = devices
-        return JSONResponse({"count": len(devices), "devices": devices})
+        scan = await asyncio.to_thread(discover_lan_full)
+        last_scan.clear()
+        last_scan.update(scan)
+        return JSONResponse({"count": len(scan["devices"]), **scan})
 
     app = Starlette(
         lifespan=lifespan,

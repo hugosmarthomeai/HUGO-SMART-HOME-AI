@@ -830,6 +830,46 @@ export function createApp() {
     return c.json({ status: 'revoked', id: sessionId });
   });
 
+  // --- Remote Read-Only LAN Scan Request (Home Owner / Member) ---
+  app.post('/api/v1/homes/:homeId/boxes/:boxId/scan', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const boxId = c.req.param('boxId') ?? '';
+    const membership = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner', 'member']);
+    if (!membership) return c.json({ error: 'FORBIDDEN', message: 'Không có quyền quét mạng ngôi nhà này' }, 403);
+
+    const box = await c.env.DB.prepare('SELECT id, telemetry_json FROM boxes WHERE id = ? AND home_id = ?')
+      .bind(boxId, homeId)
+      .first<{ id: string; telemetry_json: string }>();
+    if (!box) return c.json({ error: 'BOX_NOT_FOUND', message: 'Không tìm thấy Hugo Box thuộc ngôi nhà này' }, 404);
+
+    let current: Record<string, unknown> = {};
+    try {
+      current = JSON.parse(box.telemetry_json || '{}') as Record<string, unknown>;
+    } catch {
+      current = {};
+    }
+    current.scan_requested = true;
+    current.scan_requested_at = new Date().toISOString();
+
+    await c.env.DB.prepare(
+      "UPDATE boxes SET telemetry_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
+    )
+      .bind(JSON.stringify(current), box.id)
+      .run();
+
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      boxId: box.id,
+      action: 'network.scan.request',
+      resource: `box:${box.id}`,
+      result: 'allow',
+    });
+
+    return c.json({ status: 'queued', message: 'Đã gửi lệnh quét mạng tới Hugo Box (cập nhật trong ~10–15 giây)' });
+  });
+
   // --- Hugo Box Outbound Heartbeat Telemetry & WebSocket Gateway ---
   async function authenticateBox(db: D1Database, serialHeader: string | undefined, authHeader: string | undefined) {
     const serial = (serialHeader ?? '').trim().toUpperCase();
@@ -847,6 +887,17 @@ export function createApp() {
     const box = await authenticateBox(c.env.DB, c.req.header('X-Box-Serial'), c.req.header('Authorization'));
     if (!box) return c.json({ error: 'BOX_UNAUTHORIZED', message: 'Xác thực Hugo Box thất bại' }, 401);
 
+    const prevRow = await c.env.DB.prepare('SELECT telemetry_json FROM boxes WHERE id = ?')
+      .bind(box.id)
+      .first<{ telemetry_json: string }>();
+    let scanRequested = false;
+    try {
+      const prev = JSON.parse(prevRow?.telemetry_json || '{}') as { scan_requested?: boolean };
+      scanRequested = Boolean(prev.scan_requested);
+    } catch {
+      scanRequested = false;
+    }
+
     const body = await readJson<{
       hardware_type: string;
       os_info: string;
@@ -854,6 +905,8 @@ export function createApp() {
       shadow_mode: boolean;
       telemetry: Record<string, unknown>;
     }>(c.req);
+
+    const nextTelemetry = { ...(body.telemetry ?? {}), scan_requested: false };
 
     await c.env.DB.prepare(
       `UPDATE boxes
@@ -872,12 +925,12 @@ export function createApp() {
         (body.os_info ?? '').slice(0, 128),
         (body.software_version ?? '').slice(0, 32),
         body.shadow_mode === false ? 0 : 1,
-        JSON.stringify(body.telemetry ?? {}),
+        JSON.stringify(nextTelemetry),
         box.id
       )
       .run();
 
-    return c.json({ status: 'ok', box_id: box.id, home_id: box.home_id });
+    return c.json({ status: 'ok', box_id: box.id, home_id: box.home_id, scan_requested: scanRequested });
   });
 
   app.get('/api/v1/box/ws', async (c) => {

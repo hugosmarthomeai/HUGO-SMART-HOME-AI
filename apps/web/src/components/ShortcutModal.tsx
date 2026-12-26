@@ -1,4 +1,4 @@
-import { Share, PlusSquare, Smartphone, X } from 'lucide-react';
+import { HugoIcon } from './HugoIcon';
 
 interface Props {
   isIos: boolean;
@@ -10,35 +10,31 @@ export function ShortcutModal({ isIos, iosMajorVersion, onClose }: Props) {
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Hướng dẫn tạo lối tắt">
       <div className="modal-card">
-        <div className="panel-header">
-          <h3 className="panel-title">
-            <Smartphone size={18} /> Tạo lối tắt HUGO SMART HOME AI
-          </h3>
-          <button type="button" className="btn btn-ghost" onClick={onClose} aria-label="Đóng">
-            <X size={16} />
+        <div className="section-head">
+          <h2>
+            <HugoIcon name="phone" /> Tạo lối tắt HUGO SMART HOME AI
+          </h2>
+          <button type="button" className="text-btn" onClick={onClose} aria-label="Đóng">
+            Đóng
           </button>
         </div>
 
         {isIos ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--text-secondary)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13.5, color: 'var(--text-secondary)' }}>
             <p style={{ margin: 0 }}>
               Trên iPhone / iPad{iosMajorVersion ? ` (iOS ${iosMajorVersion})` : ''}, hệ điều hành yêu cầu thêm lối tắt thủ công qua Safari:
             </p>
             <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <li>Mở trang này bằng trình duyệt <strong>Safari</strong>.</li>
-              <li>
-                Chạm biểu tượng <strong>Chia sẻ</strong> <Share size={14} style={{ verticalAlign: 'middle' }} /> ở thanh công cụ phía dưới.
-              </li>
-              <li>
-                Cuộn xuống và chọn <strong>Thêm vào MH chính</strong> <PlusSquare size={14} style={{ verticalAlign: 'middle' }} />.
-              </li>
+              <li>Chạm biểu tượng <strong>Chia sẻ</strong> ở thanh công cụ phía dưới.</li>
+              <li>Cuộn xuống và chọn <strong>Thêm vào MH chính</strong>.</li>
               <li>Chạm <strong>Thêm</strong> ở góc trên bên phải để hoàn tất.</li>
             </ol>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13.5, color: 'var(--text-secondary)' }}>
             <p style={{ margin: 0 }}>
-              Trình duyệt hiện tại chưa bật hộp thoại cài đặt tự động. Bạn có thể tạo lối tắt nhanh như sau:
+              Trình duyệt hiện tại chưa bật hộp thoại cài đặt tự động (hoặc ứng dụng đã được cài trước đó trong <span className="mono">chrome://apps</span> / <span className="mono">edge://apps</span>). Bạn có thể cài thủ công:
             </p>
             <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <li>Mở menu trình duyệt (biểu tượng <strong>⋮</strong> trên Chrome / Edge).</li>
@@ -48,7 +44,7 @@ export function ShortcutModal({ isIos, iosMajorVersion, onClose }: Props) {
         )}
 
         <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" className="btn btn-primary" onClick={onClose}>
+          <button type="button" className="primary" onClick={onClose}>
             Đã hiểu
           </button>
         </div>

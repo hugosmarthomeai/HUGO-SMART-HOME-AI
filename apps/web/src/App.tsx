@@ -206,9 +206,27 @@ export function App() {
     }
   };
 
+  const [scanning, setScanning] = useState(false);
+
   const refreshHomeDetail = () => {
     if (!token || !activeHomeId) return;
     hugoApi.getHomeDetail(token, activeHomeId).then(setHomeDetail).catch(() => {});
+  };
+
+  const handleTriggerScan = async () => {
+    if (!token || !activeHomeId || !primaryBox) return;
+    setScanning(true);
+    try {
+      const res = await hugoApi.triggerBoxScan(token, activeHomeId, primaryBox.id);
+      setStatusMessage(res.message);
+      setTimeout(() => {
+        refreshHomeDetail();
+        setScanning(false);
+      }, 12_000);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Không thể gửi lệnh quét mạng');
+      setScanning(false);
+    }
   };
 
   // Real derived state from Cloud API & Hugo Box (ZERO fabricated numbers)
@@ -221,9 +239,13 @@ export function App() {
     if (!primaryBox?.telemetry_json) return null;
     try {
       return JSON.parse(primaryBox.telemetry_json) as {
+        cpu_percent?: number | null;
+        ram_percent?: number | null;
         storage_free_gb?: number;
         storage_total_gb?: number;
         uptime_sec?: number;
+        subnet_cidr?: string;
+        scanned_at?: string;
         running_modules?: string[];
         discovered_devices?: DiscoveredLanDevice[];
       };
@@ -744,16 +766,22 @@ export function App() {
                 </div>
                 <div className="system-content">
                   <div className="gauges">
-                    <div className="gauge" style={{ '--value': '0%' } as React.CSSProperties}>
+                    <div
+                      className="gauge"
+                      style={{ '--value': `${boxTelemetry?.cpu_percent ?? 0}%` } as React.CSSProperties}
+                    >
                       <div>
                         <span>CPU</span>
-                        <strong>—</strong>
+                        <strong>{typeof boxTelemetry?.cpu_percent === 'number' ? `${boxTelemetry.cpu_percent}%` : '—'}</strong>
                       </div>
                     </div>
-                    <div className="gauge" style={{ '--value': '0%' } as React.CSSProperties}>
+                    <div
+                      className="gauge"
+                      style={{ '--value': `${boxTelemetry?.ram_percent ?? 0}%` } as React.CSSProperties}
+                    >
                       <div>
                         <span>RAM</span>
-                        <strong>—</strong>
+                        <strong>{typeof boxTelemetry?.ram_percent === 'number' ? `${boxTelemetry.ram_percent}%` : '—'}</strong>
                       </div>
                     </div>
                     <div
@@ -816,45 +844,69 @@ export function App() {
               )}
             </div>
 
-            {(activeNav === 'network' || activeNav === 'camera') && discoveredDevices.length > 0 && (
+            {(activeNav === 'network' || activeNav === 'camera') && (
               <div className="panel" style={{ padding: 18 }}>
-                <div className="section-head">
-                  <h2>
-                    <HugoIcon name={activeNav === 'camera' ? 'camera' : 'network'} />
-                    {activeNav === 'camera'
-                      ? `Camera phát hiện trên LAN (${discoveredCameras.length})`
-                      : `Thiết bị LAN thực tế từ Hugo Box (${discoveredDevices.length})`}
-                  </h2>
-                  <button type="button" className="secondary" onClick={refreshHomeDetail}>
-                    Làm mới từ Cloud
-                  </button>
+                <div className="section-head" style={{ flexWrap: 'wrap' }}>
+                  <div>
+                    <h2>
+                      <HugoIcon name={activeNav === 'camera' ? 'camera' : 'network'} />
+                      {activeNav === 'camera'
+                        ? `Camera phát hiện trên LAN (${discoveredCameras.length})`
+                        : `Thiết bị LAN thực tế từ Hugo Box (${discoveredDevices.length})`}
+                    </h2>
+                    <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                      Dải mạng: <span className="mono">{boxTelemetry?.subnet_cidr || 'Đang chờ Box quét'}</span>
+                      {boxTelemetry?.scanned_at ? ` · Quét gần nhất: ${new Date(boxTelemetry.scanned_at).toLocaleTimeString('vi-VN')}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {primaryBox && (
+                      <button type="button" className="primary" onClick={handleTriggerScan} disabled={scanning}>
+                        {scanning ? 'Đang quét toàn mạng...' : 'Quét mạng ngay'}
+                      </button>
+                    )}
+                    <button type="button" className="secondary" onClick={refreshHomeDetail}>
+                      Làm mới
+                    </button>
+                  </div>
                 </div>
-                <div style={{ overflowX: 'auto' }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Địa chỉ IP</th>
-                        <th>Phân loại</th>
-                        <th>Độ tin cậy</th>
-                        <th>Cổng mở</th>
-                        <th>Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => (
-                        <tr key={`${d.ip}-${d.mac}`}>
-                          <td className="mono">{d.ip}</td>
-                          <td>{d.category}</td>
-                          <td>{d.confidence}</td>
-                          <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
-                          <td>
-                            <span className="pill good">{d.state}</span>
-                          </td>
+                {discoveredDevices.length > 0 ? (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Địa chỉ IP</th>
+                          <th>Phân loại</th>
+                          <th>Nguồn quét</th>
+                          <th>Độ tin cậy</th>
+                          <th>Cổng mở / Gợi ý</th>
+                          <th>Trạng thái</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => (
+                          <tr key={`${d.ip}-${d.mac}`}>
+                            <td className="mono">{d.ip}</td>
+                            <td>
+                              <strong>{d.category}</strong>
+                              {d.hint ? <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.hint}</div> : null}
+                            </td>
+                            <td className="mono">{d.discovery_method || 'tcp'}</td>
+                            <td>{d.confidence}</td>
+                            <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
+                            <td>
+                              <span className="pill good">{d.state}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p style={{ color: 'var(--text-secondary)', margin: '8px 0 0', fontSize: 13.5 }}>
+                    Chưa có kết quả quét mạng. Bấm <strong>Quét mạng ngay</strong> để Hugo Box khảo sát toàn bộ dải mạng LAN.
+                  </p>
+                )}
               </div>
             )}
 
