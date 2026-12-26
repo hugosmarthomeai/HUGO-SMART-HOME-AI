@@ -9,6 +9,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from hugo_drivers.solar_solarman import discover_solarman_loggers, poll_deye_solarman_readonly
+from hugo_drivers.tv_readonly import probe_samsung_tv_readonly
 from .cloud_link import OutboundCloudLink
 from .config import EdgeSettings
 from .db import EdgeDatabase
@@ -19,6 +21,36 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
     cfg = settings or EdgeSettings.from_env()
     db = EdgeDatabase(cfg.edge_db_path)
     last_scan: dict = {"subnet_cidr": "unknown", "scanned_at": None, "devices": []}
+    cached_solar_logger: dict = {}
+    last_solar: dict | None = None
+    last_tv: dict | None = None
+
+    def _poll_readonly_devices(devices: list[dict]) -> tuple[dict | None, dict | None]:
+        nonlocal last_solar, last_tv
+        # 1. Solarman V5 read-only auto-discovery (UDP 48899, zero password)
+        if not cached_solar_logger:
+            loggers = discover_solarman_loggers(timeout=1.4)
+            if loggers:
+                cached_solar_logger.update(loggers[0])
+        if cached_solar_logger.get("ip") and cached_solar_logger.get("logger_serial"):
+            sol = poll_deye_solarman_readonly(
+                str(cached_solar_logger["ip"]), int(cached_solar_logger["logger_serial"])
+            )
+            if sol:
+                last_solar = sol
+
+        # 2. Smart TV read-only status (:8001/api/v2/, zero password)
+        tv_candidates = [d["ip"] for d in devices if 8001 in (d.get("open_ports") or []) or d.get("category") == "smart_tv"]
+        tv_result = None
+        for tip in tv_candidates[:3]:
+            tv_result = probe_samsung_tv_readonly(tip)
+            if tv_result:
+                break
+        if tv_result:
+            last_tv = tv_result
+        elif last_tv:
+            last_tv = {**last_tv, "online": False, "power_state": "off"}
+        return last_solar, last_tv
 
     async def _cloud_heartbeat_loop() -> None:
         link = OutboundCloudLink(
@@ -39,15 +71,23 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                     last_scan.update(scan)
                     force_scan = False
                 devices = last_scan.get("devices", [])
+                solar_data, tv_data = await asyncio.to_thread(_poll_readonly_devices, devices)
+                running_mods = ["edge_core", "network_discovery"]
+                if solar_data:
+                    running_mods.append("solar_readonly")
+                if tv_data:
+                    running_mods.append("tv_readonly")
                 ok, res = await asyncio.to_thread(
                     link.send_heartbeat,
-                    running_modules=["edge_core", "network_discovery"],
+                    running_modules=running_mods,
                     active_errors=[],
                     extra_telemetry={
                         "subnet_cidr": last_scan.get("subnet_cidr"),
                         "scanned_at": last_scan.get("scanned_at"),
                         "discovered_devices": devices,
                         "managed_devices": len(devices),
+                        "solar": solar_data,
+                        "tv": tv_data,
                     },
                 )
                 if ok and isinstance(res, dict) and res.get("scan_requested"):

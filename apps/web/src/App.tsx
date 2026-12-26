@@ -235,6 +235,8 @@ export function App() {
   const hasOnlineBox = activeBoxes.some((b) => b.status === 'online');
   const isShadowMode = !primaryBox || primaryBox.shadow_mode === 1;
 
+  const [connectDevice, setConnectDevice] = useState<DiscoveredLanDevice | null>(null);
+
   const boxTelemetry = useMemo(() => {
     if (!primaryBox?.telemetry_json) return null;
     try {
@@ -248,6 +250,24 @@ export function App() {
         scanned_at?: string;
         running_modules?: string[];
         discovered_devices?: DiscoveredLanDevice[];
+        solar?: {
+          online: boolean;
+          ip: string;
+          logger_serial: number;
+          pv_power_w: number;
+          pv_power_kw: number;
+          battery_soc: number | null;
+          battery_power_w: number;
+          battery_state: string;
+          load_power_w: number;
+        } | null;
+        tv?: {
+          online: boolean;
+          ip: string;
+          name: string;
+          model: string;
+          power_state: string;
+        } | null;
       };
     } catch {
       return null;
@@ -597,13 +617,19 @@ export function App() {
                     <HugoIcon name="tv" />
                   </span>
                   <div>
-                    <h3>Tivi phòng khách</h3>
-                    <span className="state">Chưa cấu hình</span>
+                    <h3>{boxTelemetry?.tv?.name || 'Tivi phòng khách'}</h3>
+                    <span className={`state ${boxTelemetry?.tv?.online ? 'good' : ''}`}>
+                      {boxTelemetry?.tv
+                        ? boxTelemetry.tv.online && boxTelemetry.tv.power_state === 'on'
+                          ? 'Đang bật'
+                          : 'Đang tắt'
+                        : 'Chưa cấu hình'}
+                    </span>
                   </div>
                 </div>
                 <div className="control-row center">
-                  <button type="button" className="primary" disabled>
-                    <HugoIcon name="power" /> Bật tivi
+                  <button type="button" className="primary" disabled title="Cần ghép đôi TV để điều khiển">
+                    <HugoIcon name="power" /> {boxTelemetry?.tv?.online ? 'Đang kết nối (Chỉ đọc)' : 'Bật tivi'}
                   </button>
                 </div>
               </article>
@@ -645,20 +671,30 @@ export function App() {
                   </span>
                   <div>
                     <h3>Điện mặt trời</h3>
-                    <span className={`state ${discoveredSolar.length > 0 ? 'good' : ''}`}>
-                      {discoveredSolar.length > 0
-                        ? `Thấy ${discoveredSolar.length} inverter`
-                        : 'Chưa gắn'}
+                    <span className={`state ${boxTelemetry?.solar?.online || discoveredSolar.length > 0 ? 'good' : ''}`}>
+                      {boxTelemetry?.solar?.online
+                        ? boxTelemetry.solar.battery_state
+                        : discoveredSolar.length > 0
+                          ? `Thấy ${discoveredSolar.length} inverter`
+                          : 'Chưa gắn'}
                     </span>
                   </div>
                 </button>
-                <div className="power-reading">— kW</div>
+                <div className="power-reading">
+                  {boxTelemetry?.solar?.online
+                    ? `${boxTelemetry.solar.pv_power_kw.toFixed(2).replace('.', ',')} kW`
+                    : '— kW'}
+                </div>
                 <div className="battery">
                   <HugoIcon name="battery" />
                   <div className="battery-track">
-                    <i style={{ width: '0%' }} />
+                    <i style={{ width: `${boxTelemetry?.solar?.battery_soc ?? 0}%` }} />
                   </div>
-                  <strong>—%</strong>
+                  <strong>
+                    {typeof boxTelemetry?.solar?.battery_soc === 'number'
+                      ? `${boxTelemetry.solar.battery_soc}%`
+                      : '—%'}
+                  </strong>
                 </div>
               </article>
             </section>
@@ -881,24 +917,40 @@ export function App() {
                           <th>Độ tin cậy</th>
                           <th>Cổng mở / Gợi ý</th>
                           <th>Trạng thái</th>
+                          <th>Kết nối</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => (
-                          <tr key={`${d.ip}-${d.mac}`}>
-                            <td className="mono">{d.ip}</td>
-                            <td>
-                              <strong>{d.category}</strong>
-                              {d.hint ? <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.hint}</div> : null}
-                            </td>
-                            <td className="mono">{d.discovery_method || 'tcp'}</td>
-                            <td>{d.confidence}</td>
-                            <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
-                            <td>
-                              <span className="pill good">{d.state}</span>
-                            </td>
-                          </tr>
-                        ))}
+                        {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => {
+                          const isAutoConnected =
+                            (d.category === 'solar_inverter' && boxTelemetry?.solar?.online && boxTelemetry.solar.ip === d.ip) ||
+                            (d.category === 'smart_tv' && boxTelemetry?.tv?.online && boxTelemetry.tv.ip === d.ip) ||
+                            d.category === 'hugo_box';
+                          return (
+                            <tr key={`${d.ip}-${d.mac}`}>
+                              <td className="mono">{d.ip}</td>
+                              <td>
+                                <strong>{d.category}</strong>
+                                {d.hint ? <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.hint}</div> : null}
+                              </td>
+                              <td className="mono">{d.discovery_method || 'tcp'}</td>
+                              <td>{d.confidence}</td>
+                              <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
+                              <td>
+                                <span className="pill good">{d.state}</span>
+                              </td>
+                              <td>
+                                {isAutoConnected ? (
+                                  <span className="pill good">Đã kết nối</span>
+                                ) : (
+                                  <button type="button" className="secondary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setConnectDevice(d)}>
+                                    Kết nối
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1106,6 +1158,36 @@ export function App() {
           iosMajorVersion={pwa.iosMajorVersion}
           onClose={() => setShowShortcutModal(false)}
         />
+      )}
+
+      {connectDevice && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Kết nối thiết bị">
+          <div className="modal-card">
+            <div className="section-head">
+              <h2>Kết nối thiết bị {connectDevice.ip}</h2>
+              <button type="button" className="text-btn" onClick={() => setConnectDevice(null)}>
+                Đóng
+              </button>
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+              Loại nhận diện: <strong>{connectDevice.category}</strong> · Driver đề xuất:{' '}
+              <span className="mono">{connectDevice.suggested_driver || 'generic'}</span>
+            </p>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
+              Theo chính sách bảo mật HUGO SMART HOME AI, hệ thống <strong>không tự dò mật khẩu mặc định</strong>.
+              {connectDevice.category === 'camera'
+                ? ' Để xem hình thật, cần cài go2rtc trên Hugo Box và cung cấp tài khoản RTSP chỉ đọc của camera/đầu ghi.'
+                : connectDevice.category === 'router' || connectDevice.category === 'network_or_iot'
+                  ? ' Để đọc danh sách thiết bị theo AP và roaming, cần cấu hình tài khoản chỉ đọc (SNMPv3 hoặc API Router/AP) trên Hugo Box.'
+                  : ' Thiết bị này cần cấu hình thông tin xác thực hợp lệ từ chủ nhà trên Hugo Box.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" className="primary" onClick={() => setConnectDevice(null)}>
+                Đã hiểu
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
