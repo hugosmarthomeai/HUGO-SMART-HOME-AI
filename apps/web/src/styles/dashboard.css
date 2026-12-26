@@ -1010,6 +1010,14 @@ img {
   font-size: 14px;
 }
 
+.field input:-webkit-autofill,
+.field input:-webkit-autofill:hover,
+.field input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f3f8fc;
+  -webkit-box-shadow: 0 0 0 1000px #0a2035 inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
