@@ -288,6 +288,7 @@ export function App() {
           channel: number;
           status: string;
           error?: string;
+          snapshot?: string;
         }>;
         discovered_devices?: DiscoveredLanDevice[];
         solar?: {
@@ -362,6 +363,7 @@ export function App() {
               ? `go2rtc Trực tuyến (${cfgCam.ip} · Kênh ${cfgCam.channel})`
               : cfgCam.error || `Đã nạp go2rtc (${cfgCam.status})`,
           dotClass: cfgCam.status === 'online' ? 'live' : 'lan',
+          snapshot: cfgCam.snapshot || '',
         };
       }
       const cam = discoveredCameras[idx];
@@ -370,12 +372,14 @@ export function App() {
           title: `Camera LAN #${idx + 1} (${cam.ip})`,
           status: 'Phát hiện cổng 554 · bấm để kết nối',
           dotClass: 'lan',
+          snapshot: '',
         };
       }
       return {
         title: `Vị trí Camera #${idx + 1}`,
         status: 'Chưa cấu hình luồng go2rtc',
         dotClass: '',
+        snapshot: '',
       };
     });
     return slots;
@@ -600,12 +604,23 @@ export function App() {
                       key={slot.title}
                       type="button"
                       className="camera-tile"
+                      style={slot.snapshot ? { padding: 0 } : undefined}
                       onClick={() => navigate('camera', 'camera')}
                     >
-                      <span className="camera-placeholder-icon">
-                        <HugoIcon name="camera" />
-                      </span>
-                      <span className="camera-placeholder-note">{slot.status}</span>
+                      {slot.snapshot ? (
+                        <img
+                          src={slot.snapshot}
+                          alt={slot.title}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <>
+                          <span className="camera-placeholder-icon">
+                            <HugoIcon name="camera" />
+                          </span>
+                          <span className="camera-placeholder-note">{slot.status}</span>
+                        </>
+                      )}
                       <span className="camera-caption">
                         <i className={`camera-dot ${slot.dotClass}`} />
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

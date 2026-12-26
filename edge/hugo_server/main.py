@@ -108,6 +108,8 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                     running_mods.append("tv_readonly")
                 if go2rtc_ok:
                     running_mods.append("go2rtc")
+                    if cycle % 3 == 0:
+                        await asyncio.to_thread(cam_mgr.refresh_snapshots, 4)
                 ok, res = await asyncio.to_thread(
                     link.send_heartbeat,
                     running_modules=running_mods,
