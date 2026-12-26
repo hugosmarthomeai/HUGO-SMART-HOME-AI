@@ -72,11 +72,21 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                     force_scan = False
                 devices = last_scan.get("devices", [])
                 solar_data, tv_data = await asyncio.to_thread(_poll_readonly_devices, devices)
+                go2rtc_ok = False
+                try:
+                    import httpx as _httpx
+
+                    r_rtc = await asyncio.to_thread(_httpx.get, f"{cfg.go2rtc_api_url.rstrip('/')}/api", timeout=1.2)
+                    go2rtc_ok = r_rtc.status_code == 200
+                except Exception:  # noqa: BLE001
+                    go2rtc_ok = False
                 running_mods = ["edge_core", "network_discovery"]
                 if solar_data:
                     running_mods.append("solar_readonly")
                 if tv_data:
                     running_mods.append("tv_readonly")
+                if go2rtc_ok:
+                    running_mods.append("go2rtc")
                 ok, res = await asyncio.to_thread(
                     link.send_heartbeat,
                     running_modules=running_mods,
@@ -88,6 +98,7 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                         "managed_devices": len(devices),
                         "solar": solar_data,
                         "tv": tv_data,
+                        "go2rtc_online": go2rtc_ok,
                     },
                 )
                 if ok and isinstance(res, dict) and res.get("scan_requested"):

@@ -249,6 +249,7 @@ export function App() {
         subnet_cidr?: string;
         scanned_at?: string;
         running_modules?: string[];
+        go2rtc_online?: boolean;
         discovered_devices?: DiscoveredLanDevice[];
         solar?: {
           online: boolean;
@@ -840,7 +841,7 @@ export function App() {
                     <li className={discoveredDevices.length > 0 ? 'svc-ok' : 'svc-off'}>
                       <HugoIcon name="check" /> Khảo sát LAN
                     </li>
-                    <li className="svc-off">
+                    <li className={boxTelemetry?.go2rtc_online ? 'svc-ok' : 'svc-off'}>
                       <HugoIcon name="check" /> Camera go2rtc
                     </li>
                   </ul>
