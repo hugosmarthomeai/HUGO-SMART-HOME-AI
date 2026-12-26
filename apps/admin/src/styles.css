@@ -1,16 +1,21 @@
 :root {
-  --bg-canvas: #040b1a;
-  --bg-surface: #091630;
-  --bg-panel: #0d2042;
-  --text-primary: #eef4fc;
-  --text-secondary: #9bb3d1;
-  --text-muted: #6c86a8;
-  --accent-cyan: #00d4ff;
-  --accent-cyan-soft: rgba(0, 212, 255, 0.14);
-  --border-subtle: rgba(0, 212, 255, 0.16);
-  --border-strong: rgba(0, 212, 255, 0.36);
-  --danger: #ef4444;
-  --warn: #f59e0b;
+  --bg-canvas: #030918;
+  --bg-canvas-grad:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0, 198, 255, 0.16), transparent 62%),
+    radial-gradient(ellipse 55% 45% at 92% 95%, rgba(14, 165, 233, 0.12), transparent 60%),
+    linear-gradient(180deg, #040d21 0%, #030816 100%);
+  --bg-surface: rgba(8, 22, 49, 0.78);
+  --bg-panel: rgba(12, 32, 68, 0.62);
+  --text-primary: #f1f6ff;
+  --text-secondary: #9bb8db;
+  --text-muted: #6c8bb0;
+  --accent-cyan: #00d8ff;
+  --accent-cyan-soft: rgba(0, 216, 255, 0.16);
+  --border-subtle: rgba(0, 216, 255, 0.22);
+  --border-strong: rgba(0, 216, 255, 0.52);
+  --danger: #f87171;
+  --warn: #fbbf24;
+  --shadow-panel: 0 12px 34px rgba(1, 5, 16, 0.58), inset 0 1px 0 rgba(0, 216, 255, 0.22);
 }
 
 * {
@@ -19,7 +24,10 @@
 
 body {
   margin: 0;
-  background: var(--bg-canvas);
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-canvas-grad);
+  background-attachment: fixed;
   color: var(--text-primary);
   font-family: 'Be Vietnam Pro', system-ui, sans-serif;
   line-height: 1.5;
@@ -31,22 +39,31 @@ body {
 
 .admin-shell {
   display: grid;
-  grid-template-columns: 256px 1fr;
+  grid-template-columns: 264px 1fr;
   min-height: 100vh;
 }
 
 .admin-sidebar {
   background: var(--bg-surface);
+  backdrop-filter: blur(16px);
   border-right: 1px solid var(--border-subtle);
-  padding: 18px 14px;
+  padding: 20px 14px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
+}
+
+.admin-logo {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  background: transparent;
+  filter: drop-shadow(0 0 10px rgba(0, 216, 255, 0.42));
 }
 
 .admin-main {
   padding: 24px 28px;
-  max-width: 1340px;
+  max-width: 1360px;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -55,9 +72,11 @@ body {
 
 .panel {
   background: var(--bg-surface);
+  backdrop-filter: blur(14px);
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  padding: 18px;
+  border-radius: 16px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-panel);
 }
 
 .nav-btn {
@@ -77,9 +96,10 @@ body {
 }
 
 .nav-btn.active {
-  background: var(--accent-cyan-soft);
+  background: linear-gradient(90deg, rgba(0, 216, 255, 0.24) 0%, rgba(0, 216, 255, 0.05) 100%);
   color: var(--accent-cyan);
   border-color: var(--border-strong);
+  box-shadow: inset 3px 0 0 var(--accent-cyan);
 }
 
 .btn {
@@ -97,9 +117,10 @@ body {
 }
 
 .btn-primary {
-  background: var(--accent-cyan);
-  color: #041022;
-  border-color: transparent;
+  background: linear-gradient(135deg, #00e0ff 0%, #0284c7 100%);
+  color: #021024;
+  border-color: rgba(0, 224, 255, 0.6);
+  box-shadow: 0 0 18px rgba(0, 216, 255, 0.26);
 }
 
 .grid-4 {

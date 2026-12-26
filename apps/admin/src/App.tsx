@@ -98,9 +98,9 @@ export function App() {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <img src="/hugo-logo.png" alt="HUGO ADMIN" width={36} height={36} style={{ borderRadius: 9 }} />
+          <img src="/hugo-logo.png" alt="HUGO ADMIN" className="admin-logo" />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14.5 }}>HUGO ADMIN</div>
+            <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '0.02em' }}>HUGO ADMIN</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>HUGO CYBERX Console</div>
           </div>
         </div>

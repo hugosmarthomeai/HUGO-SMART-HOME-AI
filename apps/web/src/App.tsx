@@ -410,6 +410,7 @@ export function App() {
                   boxOnline={hasOnlineBox}
                   shadowMode={isShadowMode}
                   lightweightMode={lightweightMode}
+                  discoveredDevices={discoveredDevices}
                   onSelectModule={setActiveModule}
                 />
               </section>
