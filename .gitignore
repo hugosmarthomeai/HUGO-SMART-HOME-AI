@@ -1,0 +1,53 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+*.p12
+*.raw
+*credentials*.json
+*token*.json
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Databases & Runtime Data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+backups/
+logs/
+*.log
+
+# Node.js / Frontend / Wrangler
+node_modules/
+dist/
+build/
+.vite/
+.wrangler/
+.mf/
+coverage/
+.turbo/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.tmp

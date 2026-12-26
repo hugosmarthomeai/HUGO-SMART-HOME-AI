@@ -1,0 +1,32 @@
+{
+  "name": "HUGO SMART HOME AI",
+  "short_name": "HUGO AI",
+  "description": "AI-Powered Living — Ngôi nhà thông minh vận hành bởi trí tuệ nhân tạo",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#040B1A",
+  "theme_color": "#06142E",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+name = "hugo-smart-api"
+main = "src/index.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_ENV = "development"
+OTP_PROVIDER = "mock"
+ALLOWED_ORIGINS = "https://hugo-smart-home-ai.pages.dev,https://hugo-smart-admin.pages.dev,http://127.0.0.1:5173,http://127.0.0.1:5174"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hugo-smart-db"
+database_id = "2b15380f-23c4-4312-8cdb-c7e2db8a2f7f"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "BOX_GATEWAY"
+class_name = "BoxGateway"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BoxGateway"]
+
+[env.staging.vars]
+APP_ENV = "staging"
+OTP_PROVIDER = "disabled"
+
+[env.production.vars]
+APP_ENV = "production"
+OTP_PROVIDER = "disabled"
