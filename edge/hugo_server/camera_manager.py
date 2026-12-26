@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -36,6 +37,45 @@ def build_rtsp_urls(
         return sub, main
     sub = f"rtsp://{auth}{ip}:554/onvif1"
     return sub, sub
+
+
+def _compress_jpeg_thumbnail(raw_jpeg: bytes, max_width: int = 384) -> bytes:
+    """Downscale JPEG via ffmpeg to keep Cloud multi-cam overview thumbnails lean (~10-20 KB)."""
+    if len(raw_jpeg) <= 28_000:
+        return raw_jpeg
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-i",
+                "pipe:0",
+                "-vf",
+                f"scale='min({max_width},iw)':-2",
+                "-q:v",
+                "8",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "pipe:1",
+            ],
+            input=raw_jpeg,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=4.0,
+        )
+        if proc.returncode == 0 and len(proc.stdout) > 400 and proc.stdout[:2] == b"\xff\xd8":
+            return proc.stdout
+    except Exception:  # noqa: BLE001
+        pass
+    return raw_jpeg
 
 
 class LocalCameraManager:
@@ -77,9 +117,9 @@ class LocalCameraManager:
                 timeout=8.0,
             )
             if snap.status_code == 200 and len(snap.content) > 512 and snap.content[:2] == b"\xff\xd8":
-                # Keep overview thumbnail payload lean for Cloud D1 telemetry
-                if len(snap.content) <= 95_000:
-                    b64 = "data:image/jpeg;base64," + base64.b64encode(snap.content).decode("ascii")
+                thumb = _compress_jpeg_thumbnail(snap.content, max_width=384)
+                if len(thumb) <= 60_000:
+                    b64 = "data:image/jpeg;base64," + base64.b64encode(thumb).decode("ascii")
                     return True, b64, ""
                 return True, "", ""
             detail = snap.text[:120] if snap.status_code != 200 else f"Empty JPEG ({len(snap.content)}B)"
@@ -146,6 +186,47 @@ class LocalCameraManager:
         self._save()
         return self._public_view(entry)
 
+    def bind_nvr_batch(
+        self,
+        *,
+        ip: str,
+        vendor: str,
+        username: str,
+        password: str,
+        start_channel: int = 1,
+        end_channel: int = 8,
+        name_prefix: str = "NVR Kênh",
+    ) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        s = max(1, min(16, int(start_channel)))
+        e = max(s, min(16, int(end_channel)))
+        for ch in range(s, e + 1):
+            cid = f"cam_{ip.replace('.', '_')}_{ch}"
+            res = self.bind_camera(
+                camera_id=cid,
+                name=f"{name_prefix} {ch}",
+                ip=ip,
+                vendor=vendor,
+                username=username,
+                password=password,
+                channel=ch,
+            )
+            results.append(res)
+        return results
+
+    def remove_camera(self, camera_id: str) -> bool:
+        existed = camera_id in self._cameras
+        self._cameras.pop(camera_id, None)
+        self._snapshots.pop(camera_id, None)
+        self._save()
+        try:
+            with httpx.Client(timeout=3.0) as client:
+                client.delete(f"{self.go2rtc_api_url}/api/streams", params={"src": f"{camera_id}_sub"})
+                client.delete(f"{self.go2rtc_api_url}/api/streams", params={"src": f"{camera_id}_main"})
+        except Exception:  # noqa: BLE001
+            pass
+        return existed
+
     def sync_all_to_go2rtc(self) -> None:
         if not self._cameras:
             return
@@ -165,7 +246,7 @@ class LocalCameraManager:
         except Exception:  # noqa: BLE001
             pass
 
-    def refresh_snapshots(self, max_cameras: int = 4) -> None:
+    def refresh_snapshots(self, max_cameras: int = 9) -> None:
         if not self._cameras:
             return
         changed = False

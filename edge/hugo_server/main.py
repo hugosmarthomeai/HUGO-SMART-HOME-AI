@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import platform
+import time
 from datetime import datetime, timezone
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -29,11 +31,37 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
     cached_solar_logger: dict = {}
     last_solar: dict | None = None
     last_tv: dict | None = None
+    solar_history: list[dict] = []
+    last_solar_hist_ts: float = 0.0
+
+    def _list_automation_rules() -> list[dict]:
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, enabled, rule_json, approved_by_user_id, created_at FROM automation_rules ORDER BY created_at DESC LIMIT 50"
+            ).fetchall()
+            out = []
+            for r in rows:
+                try:
+                    parsed = json.loads(r["rule_json"])
+                except Exception:  # noqa: BLE001
+                    parsed = {}
+                out.append(
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "enabled": bool(r["enabled"]),
+                        "approved_by_user_id": r["approved_by_user_id"],
+                        "rule": parsed,
+                        "created_at": r["created_at"],
+                    }
+                )
+            return out
 
     def _handle_cloud_commands(commands: list[dict]) -> None:
         for cmd in commands:
-            if cmd.get("type") == "camera.bind_rtsp":
-                payload = cmd.get("payload") or {}
+            ctype = cmd.get("type")
+            payload = cmd.get("payload") or {}
+            if ctype == "camera.bind_rtsp":
                 cam_mgr.bind_camera(
                     camera_id=str(payload.get("camera_id") or f"cam_{payload.get('ip', '0').replace('.', '_')}_{payload.get('channel', 1)}"),
                     name=str(payload.get("name") or f"Camera {payload.get('ip', '')}"),
@@ -44,9 +72,49 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                     channel=int(payload.get("channel") or 1),
                     custom_sub_url=str(payload.get("custom_sub_url") or ""),
                 )
+            elif ctype == "camera.bind_nvr_batch":
+                cam_mgr.bind_nvr_batch(
+                    ip=str(payload.get("ip") or ""),
+                    vendor=str(payload.get("vendor") or "dahua_nvr"),
+                    username=str(payload.get("username") or ""),
+                    password=str(payload.get("password") or ""),
+                    start_channel=int(payload.get("start_channel") or 1),
+                    end_channel=int(payload.get("end_channel") or 8),
+                    name_prefix=str(payload.get("name_prefix") or "Camera NVR Kênh"),
+                )
+            elif ctype == "camera.remove":
+                cid = str(payload.get("camera_id") or "")
+                if cid:
+                    cam_mgr.remove_camera(cid)
+            elif ctype == "automation.upsert_rule":
+                rid = str(payload.get("id") or f"rule_{int(time.time())}")
+                name = str(payload.get("name") or "Quy tắc tự động")
+                enabled = 1 if payload.get("enabled") else 0
+                approver = str(payload.get("approved_by_user_id") or "")
+                if enabled and not approver:
+                    enabled = 0
+                with db.connect() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO automation_rules (id, name, enabled, rule_json, approved_by_user_id)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                          name = excluded.name,
+                          enabled = excluded.enabled,
+                          rule_json = excluded.rule_json,
+                          approved_by_user_id = excluded.approved_by_user_id,
+                          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                        """,
+                        (rid, name, enabled, json.dumps(payload.get("rule") or {}, ensure_ascii=False), approver),
+                    )
+            elif ctype == "automation.delete_rule":
+                rid = str(payload.get("id") or "")
+                if rid:
+                    with db.connect() as conn:
+                        conn.execute("DELETE FROM automation_rules WHERE id = ?", (rid,))
 
     def _poll_readonly_devices(devices: list[dict]) -> tuple[dict | None, dict | None]:
-        nonlocal last_solar, last_tv
+        nonlocal last_solar, last_tv, last_solar_hist_ts
         # 1. Solarman V5 read-only auto-discovery (UDP 48899, zero password)
         if not cached_solar_logger:
             loggers = discover_solarman_loggers(timeout=1.4)
@@ -58,6 +126,19 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
             )
             if sol:
                 last_solar = sol
+                now_m = time.monotonic()
+                if not solar_history or (now_m - last_solar_hist_ts) >= 300.0:
+                    last_solar_hist_ts = now_m
+                    solar_history.append(
+                        {
+                            "ts": datetime.now(timezone.utc).isoformat(),
+                            "pv_w": sol.get("pv_power_w", 0),
+                            "load_w": sol.get("load_power_w", 0),
+                            "soc": sol.get("battery_soc"),
+                        }
+                    )
+                    if len(solar_history) > 48:
+                        del solar_history[:-48]
 
         # 2. Smart TV read-only status (:8001/api/v2/, zero password)
         tv_candidates = [d["ip"] for d in devices if 8001 in (d.get("open_ports") or []) or d.get("category") == "smart_tv"]
@@ -109,7 +190,8 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                 if go2rtc_ok:
                     running_mods.append("go2rtc")
                     if cycle % 3 == 0:
-                        await asyncio.to_thread(cam_mgr.refresh_snapshots, 4)
+                        await asyncio.to_thread(cam_mgr.refresh_snapshots, 9)
+                rules = await asyncio.to_thread(_list_automation_rules)
                 ok, res = await asyncio.to_thread(
                     link.send_heartbeat,
                     running_modules=running_mods,
@@ -120,9 +202,11 @@ def create_app(settings: EdgeSettings | None = None) -> Starlette:
                         "discovered_devices": devices,
                         "managed_devices": len(devices),
                         "solar": solar_data,
+                        "solar_history": solar_history[-48:],
                         "tv": tv_data,
                         "go2rtc_online": go2rtc_ok,
                         "configured_cameras": cam_mgr.list_public_cameras(),
+                        "automation_rules": rules,
                     },
                 )
                 if ok and isinstance(res, dict):

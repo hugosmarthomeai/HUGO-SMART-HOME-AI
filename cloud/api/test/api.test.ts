@@ -352,4 +352,69 @@ describe('HUGO CLOUD API — Auth, Multi-Tenant Isolation & Box Activation', () 
     );
     expect(revoke.status).toBe(200);
   });
+
+  it('serves grounded HUGO AI answers, home audit logs, and blocks cross-tenant access', async () => {
+    const { db } = createInMemoryD1();
+    const env = makeEnv(db);
+    const app = createApp();
+
+    const owner = await registerUser(app, env, '0908888881', 'OwnerPass81!', 'Chủ nhà E');
+    const outsider = await registerUser(app, env, '0908888882', 'Outsider82!', 'Người ngoài');
+
+    const home = (await (
+      await app.request(
+        '/api/v1/homes',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.access_token}` },
+          body: JSON.stringify({ name: 'Nhà E' }),
+        },
+        env
+      )
+    ).json()) as { id: string };
+
+    // Owner asks HUGO AI -> grounded response
+    const aiOk = await app.request(
+      `/api/v1/homes/${home.id}/ai/ask`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.access_token}` },
+        body: JSON.stringify({ question: 'Tình trạng ngôi nhà hiện tại?' }),
+      },
+      env
+    );
+    expect(aiOk.status).toBe(200);
+    const aiBody = (await aiOk.json()) as { grounded: boolean; answer: string };
+    expect(aiBody.grounded).toBe(true);
+    expect(aiBody.answer).toContain('Nhà E');
+
+    // Outsider blocked from AI & Audit Logs
+    const aiForbidden = await app.request(
+      `/api/v1/homes/${home.id}/ai/ask`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${outsider.access_token}` },
+        body: JSON.stringify({ question: 'Xin dữ liệu nhà người khác' }),
+      },
+      env
+    );
+    expect(aiForbidden.status).toBe(403);
+
+    const logsForbidden = await app.request(
+      `/api/v1/homes/${home.id}/audit-logs`,
+      { headers: { Authorization: `Bearer ${outsider.access_token}` } },
+      env
+    );
+    expect(logsForbidden.status).toBe(403);
+
+    // Owner reads own audit logs -> sees ai.assistant.ask entry
+    const logsOk = await app.request(
+      `/api/v1/homes/${home.id}/audit-logs`,
+      { headers: { Authorization: `Bearer ${owner.access_token}` } },
+      env
+    );
+    expect(logsOk.status).toBe(200);
+    const logsBody = (await logsOk.json()) as { audit_logs: Array<{ action: string }> };
+    expect(logsBody.audit_logs.some((l) => l.action === 'ai.assistant.ask')).toBe(true);
+  });
 });

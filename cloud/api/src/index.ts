@@ -548,6 +548,136 @@ export function createApp() {
     return c.json({ status: 'ok', user_id: target.id, role: body.role }, 201);
   });
 
+  app.delete('/api/v1/homes/:homeId/members/:memberUserId', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const memberUserId = c.req.param('memberUserId') ?? '';
+    const owner = await checkHomeMembership(c.env.DB, homeId, auth.sub, ['home_owner']);
+    if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà mới có quyền xóa thành viên' }, 403);
+    if (memberUserId === auth.sub) {
+      return c.json({ error: 'CANNOT_REMOVE_SELF', message: 'Không thể tự xóa chủ nhà hiện tại' }, 400);
+    }
+    await c.env.DB.prepare("UPDATE home_members SET status = 'revoked' WHERE home_id = ? AND user_id = ?")
+      .bind(homeId, memberUserId)
+      .run();
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'home.member.revoke',
+      resource: `user:${memberUserId}`,
+      result: 'allow',
+    });
+    return c.json({ status: 'revoked', user_id: memberUserId });
+  });
+
+  app.get('/api/v1/homes/:homeId/audit-logs', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const membership = await checkHomeMembership(c.env.DB, homeId, auth.sub);
+    if (!membership) return c.json({ error: 'FORBIDDEN', message: 'Không có quyền xem nhật ký ngôi nhà này' }, 403);
+    const logs = await c.env.DB.prepare(
+      'SELECT id, actor_user_id, box_id, action, resource, result, meta_json, created_at FROM audit_logs WHERE home_id = ? ORDER BY created_at DESC LIMIT 80'
+    )
+      .bind(homeId)
+      .all();
+    return c.json({ audit_logs: logs.results });
+  });
+
+  // --- HUGO AI Assistant (Strictly Grounded in Live Real Data from D1 + Hugo Box) ---
+  app.post('/api/v1/homes/:homeId/ai/ask', requireAuth, async (c) => {
+    const auth = c.get('auth');
+    const homeId = c.req.param('homeId') ?? '';
+    const membership = await checkHomeMembership(c.env.DB, homeId, auth.sub);
+    if (!membership) return c.json({ error: 'FORBIDDEN', message: 'Không có quyền truy cập trợ lý AI của ngôi nhà này' }, 403);
+
+    const body = await readJson<{ question: string }>(c.req);
+    const q = (body.question ?? '').trim();
+    if (!q) return c.json({ error: 'EMPTY_QUESTION', message: 'Vui lòng nhập câu hỏi' }, 400);
+
+    const home = await c.env.DB.prepare('SELECT name FROM homes WHERE id = ?')
+      .bind(homeId)
+      .first<{ name: string }>();
+    const box = await c.env.DB.prepare(
+      'SELECT serial, status, shadow_mode, os_info, last_seen_at, telemetry_json FROM boxes WHERE home_id = ? LIMIT 1'
+    )
+      .bind(homeId)
+      .first<{
+        serial: string;
+        status: string;
+        shadow_mode: number;
+        os_info: string;
+        last_seen_at: string | null;
+        telemetry_json: string;
+      }>();
+
+    let tel: Record<string, unknown> = {};
+    try {
+      tel = JSON.parse(box?.telemetry_json || '{}') as Record<string, unknown>;
+    } catch {
+      tel = {};
+    }
+
+    const devices = Array.isArray(tel.discovered_devices) ? (tel.discovered_devices as Array<{ category?: string; ip?: string }>) : [];
+    const cams = Array.isArray(tel.configured_cameras) ? (tel.configured_cameras as Array<{ name?: string; status?: string; ip?: string }>) : [];
+    const solar = (tel.solar as { online?: boolean; pv_power_kw?: number; battery_soc?: number; battery_state?: string; load_power_w?: number } | null) ?? null;
+    const rules = Array.isArray(tel.automation_rules) ? (tel.automation_rules as Array<{ enabled?: boolean }>) : [];
+    const low = q.toLowerCase();
+
+    const lines: string[] = [];
+    if (!box) {
+      lines.push(`Ngôi nhà **${home?.name || homeId}** hiện **chưa ghép Hugo Box**, nên HUGO AI chưa có dữ liệu thiết bị thật để phân tích.`);
+    } else if (low.includes('điện') || low.includes('pin') || low.includes('solar') || low.includes('mặt trời')) {
+      if (solar?.online) {
+        lines.push(`**Dữ liệu xác thực từ biến tần Solarman V5**:`);
+        lines.push(`- Công suất mặt trời (PV): **${solar.pv_power_kw ?? 0} kW**`);
+        lines.push(`- Pin lưu trữ: **${solar.battery_soc ?? '—'}%** (${solar.battery_state ?? 'Không rõ'})`);
+        lines.push(`- Tải tiêu thụ hiện tại: **${solar.load_power_w ?? 0} W**`);
+      } else {
+        lines.push('Chưa nhận được dữ liệu thật từ biến tần điện mặt trời.');
+      }
+    } else if (low.includes('cam') || low.includes('an ninh')) {
+      const onlineCams = cams.filter((x) => x.status === 'online');
+      const lanCams = devices.filter((d) => d.category === 'camera');
+      lines.push(`**Hệ thống Camera (dữ liệu thật từ ${box.serial})**:`);
+      lines.push(`- Dịch vụ \`go2rtc\`: **${tel.go2rtc_online ? 'Đang chạy' : 'Chưa chạy'}**`);
+      lines.push(`- Camera đã kết nối xác minh: **${onlineCams.length}/${cams.length}** (${onlineCams.map((x) => x.name).join(', ') || 'chưa có'})`);
+      lines.push(`- Thiết bị mở cổng RTSP 554 trên LAN (suy luận): **${lanCams.length} thiết bị**`);
+    } else if (low.includes('mạng') || low.includes('thiết bị') || low.includes('wifi')) {
+      const byCat: Record<string, number> = {};
+      for (const d of devices) byCat[d.category || 'unknown'] = (byCat[d.category || 'unknown'] || 0) + 1;
+      lines.push(`**Khảo sát mạng LAN thật (${String(tel.subnet_cidr || 'chưa rõ')})**:`);
+      lines.push(`- Tổng thiết bị đang online: **${devices.length} thiết bị**`);
+      lines.push(`- Phân bổ theo hệ: ${Object.entries(byCat).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'chưa có dữ liệu'}`);
+    } else {
+      const onlineCams = cams.filter((x) => x.status === 'online').length;
+      lines.push(`**Báo cáo nhanh ngôi nhà ${home?.name || ''} (dữ liệu xác thực 100%)**:`);
+      lines.push(`- Hugo Box **${box.serial}**: **${box.status === 'online' ? 'Trực tuyến' : 'Ngoại tuyến'}** (${box.os_info || 'Edge'}) · Chế độ: **${box.shadow_mode ? 'Shadow Mode' : 'Vận hành chuẩn'}**`);
+      lines.push(`- Tài nguyên Box: RAM **${tel.ram_percent ?? '—'}%** · Ổ đĩa trống **${tel.storage_free_gb ?? '—'} GB**`);
+      lines.push(`- Mạng LAN: **${devices.length} thiết bị** đang online · Camera trực tuyến: **${onlineCams}/${cams.length}**`);
+      lines.push(
+        solar?.online
+          ? `- Điện mặt trời: PV **${solar.pv_power_kw ?? 0} kW** · Pin **${solar.battery_soc ?? '—'}%** (${solar.battery_state}) · Tải **${solar.load_power_w ?? 0} W**`
+          : '- Điện mặt trời: chưa có dữ liệu inverter'
+      );
+      lines.push(`- Quy tắc tự động hóa cục bộ đang bật: **${rules.filter((r) => r.enabled).length}/${rules.length}**`);
+    }
+
+    await writeAudit(c.env.DB, {
+      actorUserId: auth.sub,
+      homeId,
+      action: 'ai.assistant.ask',
+      resource: `home:${homeId}`,
+      result: 'allow',
+    });
+
+    return c.json({
+      answer: lines.join('\n'),
+      grounded: true,
+      mode: 'local_verified_facts',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.post('/api/v1/homes/:homeId/boxes/activate', requireAuth, async (c) => {
     const auth = c.get('auth');
     const homeId = c.req.param('homeId') ?? '';
@@ -839,7 +969,13 @@ export function createApp() {
     if (!owner) return c.json({ error: 'FORBIDDEN', message: 'Chỉ chủ nhà mới có quyền kết nối thiết bị' }, 403);
 
     const body = await readJson<{ type: string; payload: Record<string, unknown> }>(c.req);
-    const allowedTypes = new Set(['camera.bind_rtsp']);
+    const allowedTypes = new Set([
+      'camera.bind_rtsp',
+      'camera.bind_nvr_batch',
+      'camera.remove',
+      'automation.upsert_rule',
+      'automation.delete_rule',
+    ]);
     if (!body.type || !allowedTypes.has(body.type) || !body.payload) {
       return c.json({ error: 'INVALID_COMMAND', message: 'Loại lệnh cấu hình không được hỗ trợ' }, 400);
     }

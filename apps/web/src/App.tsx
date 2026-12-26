@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { hugoApi, type DiscoveredLanDevice, type HomeDetail, type HomeSummary, type UserProfile } from './api';
+import {
+  hugoApi,
+  type AutomationRule,
+  type BoxTelemetry,
+  type DiscoveredLanDevice,
+  type HomeDetail,
+  type HomeSummary,
+  type UserProfile,
+} from './api';
+import { AutomationView } from './components/AutomationView';
+import { CameraCenterView } from './components/CameraCenterView';
+import { HugoAiView } from './components/HugoAiView';
 import { HugoIcon } from './components/HugoIcon';
+import { MembersSupportLogsView } from './components/MembersSupportLogsView';
+import { NetworkDevicesView } from './components/NetworkDevicesView';
 import { ShortcutModal } from './components/ShortcutModal';
+import { SolarDetailView } from './components/SolarDetailView';
 import { DEFAULT_HOTSPOTS } from './hotspots';
 import { HUGO_NAV_GROUPS } from './modules';
 import { usePwaInstall } from './pwa';
@@ -267,49 +281,66 @@ export function App() {
     }
   };
 
+  const handleBindNvrBatch = async (payload: {
+    ip: string;
+    vendor: string;
+    username: string;
+    password: string;
+    start_channel: number;
+    end_channel: number;
+    name_prefix: string;
+  }) => {
+    if (!token || !activeHomeId || !primaryBox) return;
+    const res = await hugoApi.sendBoxCommand(token, activeHomeId, primaryBox.id, 'camera.bind_nvr_batch', payload);
+    setStatusMessage(res.message);
+    setTimeout(() => refreshHomeDetail(), 15_000);
+  };
+
+  const handleRemoveCamera = async (cameraId: string) => {
+    if (!token || !activeHomeId || !primaryBox) return;
+    try {
+      const res = await hugoApi.sendBoxCommand(token, activeHomeId, primaryBox.id, 'camera.remove', { id: cameraId });
+      setStatusMessage(res.message);
+      setTimeout(() => refreshHomeDetail(), 8_000);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Không thể xóa camera');
+    }
+  };
+
+  const handleSaveAutomationRule = async (rule: AutomationRule) => {
+    if (!token || !activeHomeId || !primaryBox) return;
+    try {
+      const res = await hugoApi.sendBoxCommand(
+        token,
+        activeHomeId,
+        primaryBox.id,
+        'automation.upsert_rule',
+        rule as unknown as Record<string, unknown>
+      );
+      setStatusMessage(res.message);
+      setTimeout(() => refreshHomeDetail(), 8_000);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Không thể đồng bộ quy tắc tự động');
+    }
+  };
+
+  const handleDeleteAutomationRule = async (ruleId: string) => {
+    if (!token || !activeHomeId || !primaryBox) return;
+    try {
+      const res = await hugoApi.sendBoxCommand(token, activeHomeId, primaryBox.id, 'automation.delete_rule', {
+        id: ruleId,
+      });
+      setStatusMessage(res.message);
+      setTimeout(() => refreshHomeDetail(), 8_000);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Không thể xóa quy tắc tự động');
+    }
+  };
+
   const boxTelemetry = useMemo(() => {
     if (!primaryBox?.telemetry_json) return null;
     try {
-      return JSON.parse(primaryBox.telemetry_json) as {
-        cpu_percent?: number | null;
-        ram_percent?: number | null;
-        storage_free_gb?: number;
-        storage_total_gb?: number;
-        uptime_sec?: number;
-        subnet_cidr?: string;
-        scanned_at?: string;
-        running_modules?: string[];
-        go2rtc_online?: boolean;
-        configured_cameras?: Array<{
-          id: string;
-          name: string;
-          ip: string;
-          vendor: string;
-          channel: number;
-          status: string;
-          error?: string;
-          snapshot?: string;
-        }>;
-        discovered_devices?: DiscoveredLanDevice[];
-        solar?: {
-          online: boolean;
-          ip: string;
-          logger_serial: number;
-          pv_power_w: number;
-          pv_power_kw: number;
-          battery_soc: number | null;
-          battery_power_w: number;
-          battery_state: string;
-          load_power_w: number;
-        } | null;
-        tv?: {
-          online: boolean;
-          ip: string;
-          name: string;
-          model: string;
-          power_state: string;
-        } | null;
-      };
+      return JSON.parse(primaryBox.telemetry_json) as BoxTelemetry;
     } catch {
       return null;
     }
@@ -947,84 +978,96 @@ export function App() {
               )}
             </div>
 
-            {(activeNav === 'network' || activeNav === 'camera') && (
-              <div className="panel" style={{ padding: 18 }}>
-                <div className="section-head" style={{ flexWrap: 'wrap' }}>
-                  <div>
-                    <h2>
-                      <HugoIcon name={activeNav === 'camera' ? 'camera' : 'network'} />
-                      {activeNav === 'camera'
-                        ? `Camera phát hiện trên LAN (${discoveredCameras.length})`
-                        : `Thiết bị LAN thực tế từ Hugo Box (${discoveredDevices.length})`}
-                    </h2>
-                    <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
-                      Dải mạng: <span className="mono">{boxTelemetry?.subnet_cidr || 'Đang chờ Box quét'}</span>
-                      {boxTelemetry?.scanned_at ? ` · Quét gần nhất: ${new Date(boxTelemetry.scanned_at).toLocaleTimeString('vi-VN')}` : ''}
+            {activeNav === 'camera' && (
+              <CameraCenterView
+                activeSubTab={activeSubTab}
+                go2rtcOnline={Boolean(boxTelemetry?.go2rtc_online)}
+                isShadowMode={isShadowMode}
+                hasBox={Boolean(primaryBox)}
+                configuredCameras={configuredCameras}
+                discoveredCameras={discoveredCameras}
+                onOpenConnectSingle={(d) => setConnectDevice(d)}
+                onBindNvrBatch={handleBindNvrBatch}
+                onRemoveCamera={handleRemoveCamera}
+                onRefresh={refreshHomeDetail}
+              />
+            )}
+
+            {activeNav === 'network' && (
+              <NetworkDevicesView
+                homeId={activeHomeId}
+                hasBox={Boolean(primaryBox)}
+                scanning={scanning}
+                telemetry={boxTelemetry}
+                onTriggerScan={handleTriggerScan}
+                onRefresh={refreshHomeDetail}
+                onConnectDevice={(d) => setConnectDevice(d)}
+              />
+            )}
+
+            {activeNav === 'smart_energy' && (
+              <SolarDetailView
+                solar={boxTelemetry?.solar ?? null}
+                history={boxTelemetry?.solar_history ?? []}
+              />
+            )}
+
+            {activeNav === 'hugo_ai' && (
+              <HugoAiView
+                token={token}
+                homeId={activeHomeId}
+                homeName={homeDetail?.home.name || ''}
+              />
+            )}
+
+            {activeNav === 'automation' && (
+              <AutomationView
+                activeSubTab={activeSubTab}
+                hasBox={Boolean(primaryBox)}
+                rules={boxTelemetry?.automation_rules ?? []}
+                onSaveRule={handleSaveAutomationRule}
+                onDeleteRule={handleDeleteAutomationRule}
+              />
+            )}
+
+            {(activeNav === 'members' || activeNav === 'services' || activeNav === 'logs') && (
+              <MembersSupportLogsView
+                mode={activeNav}
+                activeSubTab={activeSubTab}
+                token={token}
+                homeId={activeHomeId}
+                boxId={primaryBox?.id ?? null}
+                isOwner={homeDetail?.membership.role === 'home_owner'}
+                entitlements={homeDetail?.entitlements ?? []}
+                onStatusMessage={setStatusMessage}
+              />
+            )}
+
+            {activeNav === 'tv_manager' && (
+              <div className="panel" style={{ padding: 20 }}>
+                {boxTelemetry?.tv ? (
+                  <>
+                    <div className="section-head">
+                      <h2>
+                        <HugoIcon name="tv" /> {boxTelemetry.tv.name}
+                      </h2>
+                      <span className={`pill ${boxTelemetry.tv.online ? 'good' : ''}`}>
+                        {boxTelemetry.tv.online ? 'Trực tuyến (Chỉ đọc)' : 'Ngoại tuyến'}
+                      </span>
                     </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {primaryBox && (
-                      <button type="button" className="primary" onClick={handleTriggerScan} disabled={scanning}>
-                        {scanning ? 'Đang quét toàn mạng...' : 'Quét mạng ngay'}
-                      </button>
-                    )}
-                    <button type="button" className="secondary" onClick={refreshHomeDetail}>
-                      Làm mới
-                    </button>
-                  </div>
-                </div>
-                {discoveredDevices.length > 0 ? (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Địa chỉ IP</th>
-                          <th>Phân loại</th>
-                          <th>Nguồn quét</th>
-                          <th>Độ tin cậy</th>
-                          <th>Cổng mở / Gợi ý</th>
-                          <th>Trạng thái</th>
-                          <th>Kết nối</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => {
-                          const isAutoConnected =
-                            (d.category === 'solar_inverter' && boxTelemetry?.solar?.online && boxTelemetry.solar.ip === d.ip) ||
-                            (d.category === 'smart_tv' && boxTelemetry?.tv?.online && boxTelemetry.tv.ip === d.ip) ||
-                            d.category === 'hugo_box';
-                          return (
-                            <tr key={`${d.ip}-${d.mac}`}>
-                              <td className="mono">{d.ip}</td>
-                              <td>
-                                <strong>{d.category}</strong>
-                                {d.hint ? <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.hint}</div> : null}
-                              </td>
-                              <td className="mono">{d.discovery_method || 'tcp'}</td>
-                              <td>{d.confidence}</td>
-                              <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
-                              <td>
-                                <span className="pill good">{d.state}</span>
-                              </td>
-                              <td>
-                                {isAutoConnected ? (
-                                  <span className="pill good">Đã kết nối</span>
-                                ) : (
-                                  <button type="button" className="secondary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setConnectDevice(d)}>
-                                    Kết nối
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                    <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+                      Địa chỉ IP: <span className="mono">{boxTelemetry.tv.ip}</span> · Model:{' '}
+                      <span className="mono">{boxTelemetry.tv.model}</span> · Trạng thái nguồn:{' '}
+                      <strong>{boxTelemetry.tv.power_state}</strong>.
+                    </p>
+                  </>
                 ) : (
-                  <p style={{ color: 'var(--text-secondary)', margin: '8px 0 0', fontSize: 13.5 }}>
-                    Chưa có kết quả quét mạng. Bấm <strong>Quét mạng ngay</strong> để Hugo Box khảo sát toàn bộ dải mạng LAN.
-                  </p>
+                  <>
+                    <strong>Chưa phát hiện Smart TV trực tuyến trong mạng LAN</strong>
+                    <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                      Khi Smart TV bật nguồn trên cùng mạng LAN, Hugo Box sẽ tự động nhận diện qua giao thức nội bộ (Samsung :8001 / SSDP).
+                    </p>
+                  </>
                 )}
               </div>
             )}
@@ -1108,16 +1151,18 @@ export function App() {
               </div>
             )}
 
-            {activeNav !== 'settings' &&
-              !(activeNav === 'network' && discoveredDevices.length > 0) &&
-              !(activeNav === 'camera' && discoveredCameras.length > 0) && (
-                <div className="panel" style={{ padding: 20 }}>
-                  <strong>Chưa có dữ liệu thiết bị thực tế cho phân hệ này</strong>
-                  <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                    HUGO SMART HOME AI chỉ hiển thị dữ liệu thật từ Hugo Box, không dùng số liệu giả lập. Hãy kết nối driver tương ứng trong mạng gia đình để kích hoạt.
-                  </p>
-                </div>
-              )}
+            {(activeNav === 'smart_gate' || activeNav === 'smart_ac') && (
+              <div className="panel" style={{ padding: 20 }}>
+                <strong>
+                  {activeNav === 'smart_gate'
+                    ? 'Cổng thông minh — Chế độ Shadow Mode (Chưa gắn bộ điều khiển cổng thật)'
+                    : 'Điều hòa thông minh — Chưa gắn điều hòa Wi-Fi / IR Gateway'}
+                </strong>
+                <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                  HUGO SMART HOME AI chỉ mở nút điều khiển vật lý sau khi thiết bị được kết nối xác thực và chủ nhà tắt Shadow Mode. Không hiển thị dữ liệu giả lập.
+                </p>
+              </div>
+            )}
           </section>
         )}
       </main>
