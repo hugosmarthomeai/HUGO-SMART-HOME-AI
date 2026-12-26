@@ -1,43 +1,52 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Bell,
-  Cpu,
-  Download,
-  Home,
-  LogIn,
-  LogOut,
-  Menu,
-  Moon,
-  Plus,
-  ShieldCheck,
-  Star,
-  Sun,
-  User,
-  Wrench,
-  X,
-} from 'lucide-react';
 import { hugoApi, type DiscoveredLanDevice, type HomeDetail, type HomeSummary, type UserProfile } from './api';
-import { HUGO_MODULES } from './modules';
-import { usePwaInstall } from './pwa';
-import { HomeBlueprint } from './components/HomeBlueprint';
+import { HugoIcon } from './components/HugoIcon';
 import { ShortcutModal } from './components/ShortcutModal';
+import { DEFAULT_HOTSPOTS } from './hotspots';
+import { HUGO_NAV_GROUPS } from './modules';
+import { usePwaInstall } from './pwa';
 
 const TOKEN_KEY = 'hugo_web_access_token';
-const FAV_KEY = 'hugo_web_favorite_modules';
+const LIGHTWEIGHT_KEY = 'hugo_web_lightweight_mode';
+
+function formatVnClock(now: Date): { time: string; date: string } {
+  const time = now.toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  const weekday = now.toLocaleDateString('vi-VN', {
+    weekday: 'long',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  const dmy = now.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  const capWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  return { time, date: `${capWeekday}, ${dmy}` };
+}
+
+function formatUptime(sec?: number): string {
+  if (typeof sec !== 'number' || sec < 0) return 'Chưa có dữ liệu uptime';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return d > 0 ? `Uptime: ${d} ngày ${pad(h)}:${pad(m)}:${pad(s)}` : `Uptime: ${pad(h)}:${pad(m)}:${pad(s)}`;
+}
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [lightweightMode, setLightweightMode] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activeModule, setActiveModule] = useState('overview');
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
-      return Array.isArray(saved) ? saved : ['hugo_ai', 'camera', 'smart_gate', 'network'];
-    } catch {
-      return ['hugo_ai', 'camera', 'smart_gate', 'network'];
-    }
-  });
+  const [lightweightMode, setLightweightMode] = useState<boolean>(() => localStorage.getItem(LIGHTWEIGHT_KEY) === '1');
+  const [navOpen, setNavOpen] = useState(false);
+  const [activeNav, setActiveNav] = useState('overview');
+  const [activeSubTab, setActiveSubTab] = useState('');
+  const [now, setNow] = useState(() => new Date());
 
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -52,15 +61,13 @@ export function App() {
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [showShortcutModal, setShowShortcutModal] = useState(false);
 
-  // Auth form states
+  // Forms
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [otp, setOtp] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
   const [authError, setAuthError] = useState('');
-
-  // Home & Box forms
   const [newHomeName, setNewHomeName] = useState('');
   const [activationCode, setActivationCode] = useState('');
 
@@ -69,6 +76,15 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(LIGHTWEIGHT_KEY, lightweightMode ? '1' : '0');
+  }, [lightweightMode]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 15_000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     hugoApi
@@ -103,18 +119,19 @@ export function App() {
       setHomeDetail(null);
       return;
     }
-    hugoApi
-      .getHomeDetail(token, activeHomeId)
-      .then(setHomeDetail)
-      .catch(() => setHomeDetail(null));
+    const fetchDetail = () => {
+      hugoApi.getHomeDetail(token, activeHomeId).then(setHomeDetail).catch(() => {});
+    };
+    fetchDetail();
+    const timer = setInterval(fetchDetail, 25_000);
+    return () => clearInterval(timer);
   }, [token, activeHomeId]);
 
-  const toggleFavorite = (key: string) => {
-    setFavorites((prev) => {
-      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-      localStorage.setItem(FAV_KEY, JSON.stringify(next));
-      return next;
-    });
+  const navigate = (navKey: string, subKey?: string) => {
+    setActiveNav(navKey);
+    const group = HUGO_NAV_GROUPS.find((g) => g.key === navKey);
+    setActiveSubTab(subKey || group?.subTabs?.[0]?.key || navKey);
+    setNavOpen(false);
   };
 
   const handleShortcutClick = async () => {
@@ -183,405 +200,772 @@ export function App() {
       setActivationCode('');
       const detail = await hugoApi.getHomeDetail(token, activeHomeId);
       setHomeDetail(detail);
-      setStatusMessage(`Đã gán Hugo Box (${res.box_id.slice(0, 8)}...) vào ngôi nhà.`);
+      setStatusMessage(`Đã kích hoạt Hugo Box (${res.box_id.slice(0, 8)}...) vào ngôi nhà.`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Kích hoạt Box thất bại');
     }
   };
-
-  const currentHomeName = homeDetail?.home.name || homes.find((h) => h.id === activeHomeId)?.name || 'Chưa chọn ngôi nhà';
-  const activeBoxes = homeDetail?.boxes ?? [];
-  const hasOnlineBox = activeBoxes.some((b) => b.status === 'online');
-  const isShadowMode = activeBoxes.length === 0 || activeBoxes.some((b) => b.shadow_mode === 1);
-  const discoveredDevices = useMemo<DiscoveredLanDevice[]>(() => {
-    const out: DiscoveredLanDevice[] = [];
-    for (const b of activeBoxes) {
-      if (!b.telemetry_json) continue;
-      try {
-        const parsed = JSON.parse(b.telemetry_json) as { discovered_devices?: DiscoveredLanDevice[] };
-        if (Array.isArray(parsed.discovered_devices)) out.push(...parsed.discovered_devices);
-      } catch {
-        // ignore malformed telemetry
-      }
-    }
-    return out;
-  }, [activeBoxes]);
-  const currentModuleDef = useMemo(
-    () => HUGO_MODULES.find((m) => m.key === activeModule) ?? HUGO_MODULES[0],
-    [activeModule]
-  );
 
   const refreshHomeDetail = () => {
     if (!token || !activeHomeId) return;
     hugoApi.getHomeDetail(token, activeHomeId).then(setHomeDetail).catch(() => {});
   };
 
+  // Real derived state from Cloud API & Hugo Box (ZERO fabricated numbers)
+  const activeBoxes = homeDetail?.boxes ?? [];
+  const primaryBox = activeBoxes[0] ?? null;
+  const hasOnlineBox = activeBoxes.some((b) => b.status === 'online');
+  const isShadowMode = !primaryBox || primaryBox.shadow_mode === 1;
+
+  const boxTelemetry = useMemo(() => {
+    if (!primaryBox?.telemetry_json) return null;
+    try {
+      return JSON.parse(primaryBox.telemetry_json) as {
+        storage_free_gb?: number;
+        storage_total_gb?: number;
+        uptime_sec?: number;
+        running_modules?: string[];
+        discovered_devices?: DiscoveredLanDevice[];
+      };
+    } catch {
+      return null;
+    }
+  }, [primaryBox]);
+
+  const discoveredDevices = boxTelemetry?.discovered_devices ?? [];
+  const discoveredCameras = useMemo(
+    () => discoveredDevices.filter((d) => d.category === 'camera'),
+    [discoveredDevices]
+  );
+  const discoveredSolar = useMemo(
+    () => discoveredDevices.filter((d) => d.category === 'solar_inverter'),
+    [discoveredDevices]
+  );
+
+  const diskUsedPct = useMemo(() => {
+    const total = boxTelemetry?.storage_total_gb;
+    const free = boxTelemetry?.storage_free_gb;
+    if (typeof total === 'number' && total > 0 && typeof free === 'number') {
+      return Math.max(0, Math.min(100, Math.round(((total - free) / total) * 100)));
+    }
+    return null;
+  }, [boxTelemetry]);
+
+  const clock = useMemo(() => formatVnClock(now), [now]);
+  const currentNavDef = useMemo(
+    () => HUGO_NAV_GROUPS.find((g) => g.key === activeNav) ?? HUGO_NAV_GROUPS[0],
+    [activeNav]
+  );
+
+  const roleLabel =
+    homeDetail?.membership.role === 'home_owner'
+      ? 'Chủ nhà'
+      : homeDetail?.membership.role === 'member'
+        ? 'Thành viên'
+        : homeDetail?.membership.role === 'guest'
+          ? 'Khách'
+          : user
+            ? 'Tài khoản'
+            : 'Chưa đăng nhập';
+
+  const cameraSlots = useMemo(() => {
+    const slots = [0, 1, 2, 3].map((idx) => {
+      const cam = discoveredCameras[idx];
+      if (cam) {
+        return {
+          title: `Camera LAN #${idx + 1} (${cam.ip})`,
+          status: 'Phát hiện cổng 554 · chưa gắn RTSP',
+          dotClass: 'lan',
+        };
+      }
+      return {
+        title: `Vị trí Camera #${idx + 1}`,
+        status: 'Chưa cấu hình luồng go2rtc',
+        dotClass: '',
+      };
+    });
+    return slots;
+  }, [discoveredCameras]);
+
   return (
-    <div className="app-shell">
-      {/* Topbar */}
+    <div className={`app ${navOpen ? 'nav-open' : ''} ${lightweightMode ? 'lightweight' : ''}`}>
+      {/* ===== SIDEBAR (Exact V1.0 Design: Logo + 12 Baseline + HUGO AI + Lotus Footer) ===== */}
+      <aside className="sidebar" aria-label="Điều hướng chính">
+        <button type="button" className="brand" onClick={() => navigate('overview')}>
+          <img src="/hugo-logo.png" alt="HUGO CORE" />
+          <span>
+            <strong>HUGO</strong>
+            <small>SMART HOME AI</small>
+          </span>
+        </button>
+
+        <nav>
+          {HUGO_NAV_GROUPS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={[
+                'nav-item',
+                activeNav === item.key ? 'active' : '',
+                item.groupStart ? 'group-start' : '',
+                item.key === 'hugo_ai' ? 'nav-ai' : '',
+                item.key === 'smart_energy' ? 'nav-solar' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              onClick={() => navigate(item.key)}
+            >
+              <HugoIcon name={item.icon} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <footer className="brand-footer">
+          <img src="/ui/sidebar-lotus.webp" alt="" />
+          <span>Hugo Cyberx</span>
+        </footer>
+      </aside>
+
+      {/* ===== HEADER (83px: Home Selector | Hugo Box + Uptime | Tạo lối tắt | Bell | Profile) ===== */}
       <header className="topbar">
-        <div className="brand-group">
-          <button
-            type="button"
-            className="btn btn-ghost mobile-menu-btn"
-            onClick={() => setSidebarOpen((v) => !v)}
-            aria-label="Mở menu"
-          >
-            {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-          </button>
-          <img src="/hugo-logo.png" alt="HUGO SMART HOME AI" className="brand-logo" />
+        <button
+          type="button"
+          className="mobile-nav"
+          aria-label="Mở menu"
+          onClick={() => setNavOpen((v) => !v)}
+        >
+          ☰
+        </button>
+
+        <div className="home-meta">
+          <div className="home-symbol">
+            <HugoIcon name="home" />
+          </div>
           <div>
-            <div className="brand-title">HUGO SMART HOME AI</div>
-            <div className="brand-slogan">AI-Powered Living</div>
+            {homes.length > 0 ? (
+              <select
+                aria-label="Chọn ngôi nhà"
+                className="home-select"
+                value={activeHomeId}
+                onChange={(e) => setActiveHomeId(e.target.value)}
+              >
+                {homes.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <strong style={{ fontSize: '1.2em' }}>
+                {user ? 'Chưa tạo ngôi nhà' : 'HUGO SMART HOME AI'}
+              </strong>
+            )}
+            <span className="sub">
+              <HugoIcon name="pin" />
+              {homeDetail?.home.address_label || (isShadowMode ? 'Chế độ Shadow Mode (Giám sát)' : 'Vận hành tiêu chuẩn')}
+            </span>
           </div>
         </div>
 
-        <div className="topbar-meta">
-          {homes.length > 0 && (
-            <select
-              aria-label="Chọn ngôi nhà"
-              className="btn"
-              value={activeHomeId}
-              onChange={(e) => setActiveHomeId(e.target.value)}
-            >
-              {homes.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          )}
+        <div className="box-status">
+          <img src="/ui/hugo-box.webp" alt="Hugo Box" />
+          <div>
+            <strong>
+              {primaryBox ? primaryBox.serial : 'Hugo Box'}
+              <span className={`pill ${hasOnlineBox ? 'good' : primaryBox ? 'warn' : ''}`}>
+                {hasOnlineBox ? 'Trực tuyến' : primaryBox ? 'Ngoại tuyến' : 'Chưa gắn'}
+              </span>
+            </strong>
+            <span className="sub">
+              {hasOnlineBox
+                ? formatUptime(boxTelemetry?.uptime_sec)
+                : primaryBox
+                  ? 'Chờ Hugo Box gửi nhịp tim'
+                  : 'Vào Cài đặt để ghép mã kích hoạt'}
+            </span>
+          </div>
+        </div>
 
-          <span className="pill" title="Trạng thái kết nối Hugo Box">
-            <span className={`dot ${hasOnlineBox ? 'ok' : activeBoxes.length > 0 ? 'warn' : ''}`} />
-            Box: {activeBoxes.length === 0 ? 'Chưa gắn' : hasOnlineBox ? 'Trực tuyến' : 'Chờ kết nối'}
-          </span>
-
-          <span className="pill" title="Trạng thái HUGO AI CORE">
-            <Cpu size={14} />
-            AI: {apiOnline ? 'Sẵn sàng' : apiOnline === false ? 'Ngoại tuyến' : 'Đang kiểm tra'}
-          </span>
-
+        <div className="top-actions">
           {!pwa.isStandalone && (
-            <button type="button" className="btn btn-primary" onClick={handleShortcutClick}>
-              <Download size={15} />
-              Tạo lối tắt
+            <button type="button" className="shortcut" onClick={handleShortcutClick}>
+              <HugoIcon name="phone" />
+              <span>Tạo lối tắt</span>
+              <HugoIcon name="arrow" />
             </button>
           )}
 
           <button
             type="button"
-            className="btn btn-ghost"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            aria-label="Đổi giao diện sáng tối"
+            className="bell"
+            aria-label="Thông báo"
+            onClick={() => navigate('settings', 'notifications')}
           >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
-
-          <button type="button" className="btn btn-ghost" onClick={() => setActiveModule('notifications')} aria-label="Thông báo">
-            <Bell size={16} />
+            <HugoIcon name="bell" />
+            {!hasOnlineBox && user && <b>1</b>}
           </button>
 
           {user ? (
             <button
               type="button"
-              className="btn"
-              onClick={() => {
-                localStorage.removeItem(TOKEN_KEY);
-                setToken(null);
-              }}
-              title="Đăng xuất"
+              className="profile"
+              onClick={() => navigate('settings', 'settings')}
+              title="Tài khoản & Cài đặt"
             >
-              <User size={15} />
-              <span>{user.display_name}</span>
-              <LogOut size={14} />
+              <span className="avatar">
+                <HugoIcon name="person" />
+              </span>
+              <span>
+                <strong>{user.display_name}</strong>
+                <small>{roleLabel}</small>
+              </span>
+              <HugoIcon name="chevron" />
             </button>
           ) : (
-            <button type="button" className="btn" onClick={() => setShowAuthModal(true)}>
-              <LogIn size={15} />
+            <button type="button" className="primary" onClick={() => setShowAuthModal(true)}>
               Đăng nhập
             </button>
           )}
         </div>
       </header>
 
-      {/* Sidebar (19 official modules) */}
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
-        <div>
-          <div className="sidebar-section-label">
-            <span>Yêu thích nhanh</span>
-            <Star size={13} />
-          </div>
-          <div className="nav-list">
-            {HUGO_MODULES.filter((m) => favorites.includes(m.key)).map((m) => (
-              <button
-                key={`fav-${m.key}`}
-                type="button"
-                className={`nav-item ${activeModule === m.key ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveModule(m.key);
-                  setSidebarOpen(false);
-                }}
-              >
-                <span className="nav-item-left">{m.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <div className="sidebar-section-label">
-            <span>Tất cả chức năng ({HUGO_MODULES.length})</span>
-          </div>
-          <div className="nav-list">
-            {HUGO_MODULES.map((m) => {
-              const isFav = favorites.includes(m.key);
-              return (
-                <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                  <button
-                    type="button"
-                    className={`nav-item ${activeModule === m.key ? 'active' : ''}`}
-                    onClick={() => {
-                      setActiveModule(m.key);
-                      setSidebarOpen(false);
-                    }}
-                  >
-                    <span className="nav-item-left">{m.label}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ padding: 6, border: 'none' }}
-                    onClick={() => toggleFavorite(m.key)}
-                    aria-label={`Ghim ${m.label}`}
-                    title="Ghim vào yêu thích"
-                  >
-                    <Star size={13} fill={isFav ? 'currentColor' : 'none'} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="main-content">
+      {/* ===== MAIN WORKSPACE ===== */}
+      <main className="dashboard">
         {statusMessage && (
-          <div className="panel" style={{ borderColor: 'var(--border-strong)', padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 13.5 }}>{statusMessage}</span>
-            <button type="button" className="btn btn-ghost" onClick={() => setStatusMessage('')}>
-              <X size={15} />
+          <div
+            className="panel"
+            style={{
+              margin: '10px 16px 0',
+              padding: '10px 14px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <span>{statusMessage}</span>
+            <button type="button" className="text-btn" onClick={() => setStatusMessage('')}>
+              Đóng
             </button>
           </div>
         )}
 
-        <div className="page-header">
-          <div>
-            <h1 className="page-title">{currentModuleDef.label}</h1>
-            <p className="page-subtitle">{currentModuleDef.description}</p>
-          </div>
-          {activeModule === 'overview' && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setLightweightMode((v) => !v)}
-            >
-              {lightweightMode ? 'Bật sơ đồ tương tác' : 'Chế độ nhẹ (thiết bị yếu)'}
-            </button>
-          )}
-        </div>
-
-        {activeModule === 'overview' ? (
+        {activeNav === 'overview' ? (
           <>
-            <div className="grid-2">
-              <section className="panel">
-                <div className="panel-header">
-                  <h2 className="panel-title">
-                    <Home size={17} /> Tổng quan ngôi nhà thông minh
+            {/* TOP AREA: 66% HERO + 34% CAMERA 2x2 */}
+            <section className="top-area" aria-label="Tổng quan nhà và camera">
+              <section className="hero" aria-label="Sơ đồ nhà tương tác">
+                <img className="hero-image" src="/ui/house-hero.webp" alt="Minh họa ngôi nhà thông minh" />
+                <div className="weather">
+                  <strong className="clock">{clock.time}</strong>
+                  <div>{clock.date}</div>
+                  <div className="weather-honest">
+                    <HugoIcon name="cloud" />
+                    <span>Chưa gắn cảm biến thời tiết</span>
+                  </div>
+                </div>
+
+                {DEFAULT_HOTSPOTS.map((hs) => (
+                  <button
+                    key={hs.id}
+                    type="button"
+                    className="hotspot"
+                    style={
+                      {
+                        '--x': `${hs.x}%`,
+                        '--y': `${hs.y}%`,
+                        '--d': `${hs.diameterPx}px`,
+                      } as React.CSSProperties
+                    }
+                    title={`${hs.label} — Bấm để mở`}
+                    aria-label={hs.label}
+                    onClick={() => navigate(hs.targetNav, hs.targetSubTab)}
+                  >
+                    <HugoIcon name={hs.type} />
+                  </button>
+                ))}
+              </section>
+
+              <section className="panel camera-panel">
+                <div className="section-head">
+                  <h2>
+                    <HugoIcon name="camera" />
+                    <span>
+                      Camera trực tiếp (0/{discoveredCameras.length})
+                    </span>
                   </h2>
-                  <span className={`badge ${isShadowMode ? 'warn' : 'cyan'}`}>
-                    {isShadowMode ? 'Shadow Mode (Giám sát)' : 'Vận hành chuẩn'}
+                  <button type="button" className="text-btn" onClick={() => navigate('camera', 'camera')}>
+                    Xem tất cả <HugoIcon name="arrow" />
+                  </button>
+                </div>
+
+                <div className="camera-grid">
+                  {cameraSlots.map((slot) => (
+                    <button
+                      key={slot.title}
+                      type="button"
+                      className="camera-tile"
+                      onClick={() => navigate('camera', 'camera')}
+                    >
+                      <span className="camera-placeholder-icon">
+                        <HugoIcon name="camera" />
+                      </span>
+                      <span className="camera-placeholder-note">{slot.status}</span>
+                      <span className="camera-caption">
+                        <i className={`camera-dot ${slot.dotClass}`} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {slot.title}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </section>
+
+            {/* 6 QUICK CONTROL CARDS */}
+            <section className="quick-grid" aria-label="Điều khiển nhanh">
+              <article className="panel quick gate">
+                <div className="quick-head">
+                  <span className="tile-icon">
+                    <HugoIcon name="gate" />
+                  </span>
+                  <div>
+                    <h3>Cổng chính</h3>
+                    <span className="state warn">
+                      {isShadowMode ? 'Shadow Mode' : 'Chưa gắn thiết bị'}
+                    </span>
+                  </div>
+                </div>
+                <div className="control-row">
+                  <button type="button" className="primary" disabled title="Chưa kết nối driver cổng thật">
+                    <HugoIcon name="lock" /> Mở cổng
+                  </button>
+                  <button type="button" className="secondary" disabled title="Chưa kết nối driver cổng thật">
+                    <HugoIcon name="lock" /> Đóng cổng
+                  </button>
+                </div>
+              </article>
+
+              <article className="panel quick ac">
+                <div className="quick-head">
+                  <span className="tile-icon">
+                    <HugoIcon name="snow" />
+                  </span>
+                  <div>
+                    <h3>Điều hòa</h3>
+                    <span className="state">Chưa cấu hình</span>
+                  </div>
+                </div>
+                <div className="control-row ac-controls">
+                  <strong>—°C</strong>
+                  <button type="button" className="secondary adjust" disabled aria-label="Giảm nhiệt độ">
+                    −
+                  </button>
+                  <button type="button" className="secondary adjust" disabled aria-label="Tăng nhiệt độ">
+                    +
+                  </button>
+                </div>
+              </article>
+
+              <article className="panel quick tv">
+                <div className="quick-head">
+                  <span className="tile-icon">
+                    <HugoIcon name="tv" />
+                  </span>
+                  <div>
+                    <h3>Tivi phòng khách</h3>
+                    <span className="state">Chưa cấu hình</span>
+                  </div>
+                </div>
+                <div className="control-row center">
+                  <button type="button" className="primary" disabled>
+                    <HugoIcon name="power" /> Bật tivi
+                  </button>
+                </div>
+              </article>
+
+              <article className="panel quick security">
+                <button type="button" className="quick-link" onClick={() => navigate('camera', 'security')}>
+                  <span className="tile-icon">
+                    <HugoIcon name="shield" />
+                  </span>
+                  <div>
+                    <h3>An ninh</h3>
+                    <span className={`state ${hasOnlineBox ? 'warn' : ''}`}>
+                      {hasOnlineBox ? 'Shadow Mode' : 'Chưa kích hoạt'}
+                    </span>
+                  </div>
+                </button>
+              </article>
+
+              <article className="panel quick network">
+                <button type="button" className="quick-link" onClick={() => navigate('network', 'network')}>
+                  <span className="tile-icon">
+                    <HugoIcon name="wifi" />
+                  </span>
+                  <div>
+                    <h3>Mạng Wi-Fi</h3>
+                    <span className={`state ${discoveredDevices.length > 0 ? 'good' : ''}`}>
+                      {discoveredDevices.length > 0
+                        ? `${discoveredDevices.length} thiết bị`
+                        : 'Chưa khảo sát'}
+                    </span>
+                  </div>
+                </button>
+              </article>
+
+              <article className="panel quick solar">
+                <button type="button" className="quick-link" onClick={() => navigate('smart_energy')}>
+                  <span className="tile-icon sun">
+                    <HugoIcon name="sun" />
+                  </span>
+                  <div>
+                    <h3>Điện mặt trời</h3>
+                    <span className={`state ${discoveredSolar.length > 0 ? 'good' : ''}`}>
+                      {discoveredSolar.length > 0
+                        ? `Thấy ${discoveredSolar.length} inverter`
+                        : 'Chưa gắn'}
+                    </span>
+                  </div>
+                </button>
+                <div className="power-reading">— kW</div>
+                <div className="battery">
+                  <HugoIcon name="battery" />
+                  <div className="battery-track">
+                    <i style={{ width: '0%' }} />
+                  </div>
+                  <strong>—%</strong>
+                </div>
+              </article>
+            </section>
+
+            {/* 3 BOTTOM PANELS: ACTIVITY | ALERTS | SYSTEM HEALTH */}
+            <section className="bottom-grid" aria-label="Nhật ký, cảnh báo và tình trạng hệ thống">
+              <article className="panel recent">
+                <div className="section-head">
+                  <h2>
+                    <HugoIcon name="history" /> Nhật ký hoạt động gần đây
+                  </h2>
+                  <button type="button" className="text-btn" onClick={() => navigate('logs')}>
+                    Xem chi tiết <HugoIcon name="arrow" />
+                  </button>
+                </div>
+                <div className="activity-list">
+                  {hasOnlineBox && primaryBox ? (
+                    <>
+                      <div className="activity-row">
+                        <time className="mono">{clock.time}</time>
+                        <span className="svc-ok">
+                          <HugoIcon name="check" />
+                        </span>
+                        <span>
+                          {primaryBox.serial} trực tuyến ({primaryBox.os_info || primaryBox.hardware_type})
+                        </span>
+                      </div>
+                      <div className="activity-row">
+                        <time className="mono">{clock.time}</time>
+                        <span style={{ color: 'var(--accent)' }}>
+                          <HugoIcon name="wifi" />
+                        </span>
+                        <span>Khảo sát LAN chỉ đọc phát hiện {discoveredDevices.length} thiết bị</span>
+                      </div>
+                      {discoveredCameras.length > 0 && (
+                        <div className="activity-row">
+                          <time className="mono">{clock.time}</time>
+                          <span style={{ color: 'var(--warning)' }}>
+                            <HugoIcon name="camera" />
+                          </span>
+                          <span>Nhận diện {discoveredCameras.length} camera mở cổng RTSP 554</span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p style={{ color: 'var(--muted)', fontSize: 13.5, margin: '8px 0' }}>
+                      Chưa có sự kiện thật. Đăng nhập và ghép Hugo Box để bắt đầu ghi nhận hoạt động.
+                    </p>
+                  )}
+                </div>
+              </article>
+
+              <article className="panel alerts">
+                <div className="section-head">
+                  <h2>
+                    <HugoIcon name="bell" /> Cảnh báo & Thông báo
+                  </h2>
+                  <button type="button" className="text-btn" onClick={() => navigate('settings', 'notifications')}>
+                    Xem tất cả <HugoIcon name="arrow" />
+                  </button>
+                </div>
+                <div className="alert-list">
+                  {!user ? (
+                    <button type="button" className="alert-row" onClick={() => setShowAuthModal(true)}>
+                      <HugoIcon name="person" />
+                      <div>
+                        <strong>Chưa đăng nhập tài khoản khách hàng</strong>
+                        <small style={{ display: 'block', color: 'var(--text-secondary)' }}>
+                          Bấm để đăng nhập bằng số điện thoại và xem dữ liệu thật từ Hugo Box
+                        </small>
+                      </div>
+                    </button>
+                  ) : !primaryBox ? (
+                    <button type="button" className="alert-row warn" onClick={() => navigate('settings', 'settings')}>
+                      <HugoIcon name="settings" />
+                      <div>
+                        <strong>Chưa ghép Hugo Box cho ngôi nhà</strong>
+                        <small style={{ display: 'block', color: 'var(--text-secondary)' }}>
+                          Bấm để nhập mã kích hoạt một lần từ HUGO CYBERX
+                        </small>
+                      </div>
+                    </button>
+                  ) : (
+                    <div className="alert-row">
+                      <HugoIcon name="shield" />
+                      <div>
+                        <strong>Hệ thống đang chạy an toàn ở Shadow Mode</strong>
+                        <small style={{ display: 'block', color: 'var(--text-secondary)' }}>
+                          Không gửi lệnh điều khiển vật lý trùng lặp khi chưa được chủ nhà xác nhận
+                        </small>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </article>
+
+              <article className="panel system">
+                <div className="section-head">
+                  <h2>
+                    <HugoIcon name="activity" /> Tình trạng hệ thống
+                  </h2>
+                  <span className={`pill ${hasOnlineBox ? 'good' : ''}`}>
+                    {hasOnlineBox ? 'Ổn định' : 'Chờ kết nối'}
                   </span>
                 </div>
-                <HomeBlueprint
-                  homeName={currentHomeName}
-                  boxCount={activeBoxes.length}
-                  boxOnline={hasOnlineBox}
-                  shadowMode={isShadowMode}
-                  lightweightMode={lightweightMode}
-                  discoveredDevices={discoveredDevices}
-                  onSelectModule={setActiveModule}
-                />
-              </section>
-
-              <section className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="panel-header" style={{ marginBottom: 0 }}>
-                  <h2 className="panel-title">
-                    <ShieldCheck size={17} /> Thiết lập nhanh ngôi nhà
-                  </h2>
-                  <span className="badge">{user ? 'Đã đăng nhập' : 'Khách'}</span>
-                </div>
-
-                {!user ? (
-                  <div className="empty-state">
-                    <strong>Chưa đăng nhập tài khoản khách hàng</strong>
-                    <p>
-                      Đăng nhập bằng số điện thoại để quản lý ngôi nhà, kích hoạt Hugo Box từ mã QR và xem dữ liệu thực tế.
-                    </p>
-                    <div>
-                      <button type="button" className="btn btn-primary" onClick={() => setShowAuthModal(true)}>
-                        Đăng nhập / Đăng ký SĐT
-                      </button>
+                <div className="system-content">
+                  <div className="gauges">
+                    <div className="gauge" style={{ '--value': '0%' } as React.CSSProperties}>
+                      <div>
+                        <span>CPU</span>
+                        <strong>—</strong>
+                      </div>
+                    </div>
+                    <div className="gauge" style={{ '--value': '0%' } as React.CSSProperties}>
+                      <div>
+                        <span>RAM</span>
+                        <strong>—</strong>
+                      </div>
+                    </div>
+                    <div
+                      className="gauge"
+                      style={{ '--value': `${diskUsedPct ?? 0}%` } as React.CSSProperties}
+                    >
+                      <div>
+                        <span>Ổ đĩa</span>
+                        <strong>{diskUsedPct !== null ? `${diskUsedPct}%` : '—'}</strong>
+                      </div>
                     </div>
                   </div>
-                ) : homes.length === 0 ? (
-                  <form onSubmit={handleCreateHome}>
-                    <div className="field">
-                      <label htmlFor="new-home-name">Tạo ngôi nhà đầu tiên của bạn</label>
-                      <input
-                        id="new-home-name"
-                        placeholder="Ví dụ: Nhà Phố Quận 7"
-                        value={newHomeName}
-                        onChange={(e) => setNewHomeName(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <button type="submit" className="btn btn-primary">
-                      <Plus size={15} /> Tạo ngôi nhà
+                  <ul className="services">
+                    <li className={apiOnline ? 'svc-ok' : 'svc-off'}>
+                      <HugoIcon name="check" /> HUGO CLOUD
+                    </li>
+                    <li className={hasOnlineBox ? 'svc-ok' : 'svc-off'}>
+                      <HugoIcon name="check" /> Hugo Box Edge
+                    </li>
+                    <li className={discoveredDevices.length > 0 ? 'svc-ok' : 'svc-off'}>
+                      <HugoIcon name="check" /> Khảo sát LAN
+                    </li>
+                    <li className="svc-off">
+                      <HugoIcon name="check" /> Camera go2rtc
+                    </li>
+                  </ul>
+                </div>
+              </article>
+            </section>
+          </>
+        ) : (
+          /* ===== SUBPAGES (All 19 Functions Preserved Cleanly) ===== */
+          <section className="subpage">
+            <div className="panel" style={{ padding: '16px 20px' }}>
+              <div className="section-head" style={{ marginBottom: 6 }}>
+                <h2>
+                  <HugoIcon name={currentNavDef.icon} /> {currentNavDef.label}
+                </h2>
+                <button type="button" className="text-btn" onClick={() => navigate('overview')}>
+                  ← Về Tổng quan
+                </button>
+              </div>
+              <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                {currentNavDef.description}
+              </p>
+
+              {currentNavDef.subTabs && (
+                <div className="subtabs">
+                  {currentNavDef.subTabs.map((st) => (
+                    <button
+                      key={st.key}
+                      type="button"
+                      className={`subtab ${activeSubTab === st.key ? 'active' : ''}`}
+                      onClick={() => setActiveSubTab(st.key)}
+                    >
+                      {st.label}
                     </button>
-                  </form>
-                ) : (
-                  <form onSubmit={handleActivateBox}>
-                    <div className="field">
-                      <label htmlFor="box-code">Kích hoạt Hugo Box (mã một lần từ HUGO CYBERX)</label>
-                      <input
-                        id="box-code"
-                        className="mono"
-                        placeholder="HUGO-XXXXXXXXXXXX"
-                        value={activationCode}
-                        onChange={(e) => setActivationCode(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <button type="submit" className="btn btn-primary">
-                      Kích hoạt Hugo Box
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {(activeNav === 'network' || activeNav === 'camera') && discoveredDevices.length > 0 && (
+              <div className="panel" style={{ padding: 18 }}>
+                <div className="section-head">
+                  <h2>
+                    <HugoIcon name={activeNav === 'camera' ? 'camera' : 'network'} />
+                    {activeNav === 'camera'
+                      ? `Camera phát hiện trên LAN (${discoveredCameras.length})`
+                      : `Thiết bị LAN thực tế từ Hugo Box (${discoveredDevices.length})`}
+                  </h2>
+                  <button type="button" className="secondary" onClick={refreshHomeDetail}>
+                    Làm mới từ Cloud
+                  </button>
+                </div>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Địa chỉ IP</th>
+                        <th>Phân loại</th>
+                        <th>Độ tin cậy</th>
+                        <th>Cổng mở</th>
+                        <th>Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(activeNav === 'camera' ? discoveredCameras : discoveredDevices).map((d) => (
+                        <tr key={`${d.ip}-${d.mac}`}>
+                          <td className="mono">{d.ip}</td>
+                          <td>{d.category}</td>
+                          <td>{d.confidence}</td>
+                          <td className="mono">{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
+                          <td>
+                            <span className="pill good">{d.state}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {activeNav === 'settings' && (
+              <div className="panel" style={{ padding: 20, display: 'grid', gap: 18, gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+                <div>
+                  <h3 style={{ marginTop: 0 }}>Giao diện & Hiệu năng</h3>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                    >
+                      Đổi sang chế độ {theme === 'dark' ? 'Sáng' : 'Tối'}
                     </button>
-                  </form>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setLightweightMode((v) => !v)}
+                    >
+                      Chế độ nhẹ: {lightweightMode ? 'Đang bật' : 'Đang tắt'}
+                    </button>
+                    {user && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          localStorage.removeItem(TOKEN_KEY);
+                          setToken(null);
+                        }}
+                      >
+                        Đăng xuất
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {user && (
+                  <div>
+                    <h3 style={{ marginTop: 0 }}>Tạo ngôi nhà mới</h3>
+                    <form onSubmit={handleCreateHome}>
+                      <div className="field">
+                        <label htmlFor="new-home">Tên ngôi nhà</label>
+                        <input
+                          id="new-home"
+                          placeholder="Ví dụ: Nhà Bình Phước"
+                          value={newHomeName}
+                          onChange={(e) => setNewHomeName(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <button type="submit" className="primary">
+                        Tạo ngôi nhà
+                      </button>
+                    </form>
+                  </div>
                 )}
 
-                <div className="empty-state">
-                  <strong>Đề xuất từ HUGO AI CORE</strong>
-                  <p>
-                    Chưa có dữ liệu cảm biến hoặc thiết bị thật để phân tích. HUGO AI chỉ đưa ra chẩn đoán và đề xuất dựa trên dữ liệu đã xác thực từ Hugo Box.
+                {user && activeHomeId && (
+                  <div>
+                    <h3 style={{ marginTop: 0 }}>Ghép Hugo Box (Mã kích hoạt 1 lần)</h3>
+                    <form onSubmit={handleActivateBox}>
+                      <div className="field">
+                        <label htmlFor="act-code">Mã kích hoạt từ HUGO CYBERX</label>
+                        <input
+                          id="act-code"
+                          className="mono"
+                          placeholder="HUGO-XXXXXXXXXXXX"
+                          value={activationCode}
+                          onChange={(e) => setActivationCode(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <button type="submit" className="primary">
+                        Kích hoạt Hugo Box
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeNav !== 'settings' &&
+              !(activeNav === 'network' && discoveredDevices.length > 0) &&
+              !(activeNav === 'camera' && discoveredCameras.length > 0) && (
+                <div className="panel" style={{ padding: 20 }}>
+                  <strong>Chưa có dữ liệu thiết bị thực tế cho phân hệ này</strong>
+                  <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                    HUGO SMART HOME AI chỉ hiển thị dữ liệu thật từ Hugo Box, không dùng số liệu giả lập. Hãy kết nối driver tương ứng trong mạng gia đình để kích hoạt.
                   </p>
                 </div>
-              </section>
-            </div>
-
-            <div className="grid-4">
-              {[
-                { key: 'camera', title: 'Camera trực tiếp', state: 'Chưa gắn camera', note: 'Hỗ trợ go2rtc 1/4/8-9/16 luồng phụ' },
-                { key: 'smart_gate', title: 'Trạng thái cổng', state: 'Chưa cấu hình', note: 'Mặc định Shadow Mode an toàn' },
-                {
-                  key: 'network',
-                  title: 'Mạng gia đình',
-                  state: discoveredDevices.length > 0 ? `${discoveredDevices.length} thiết bị LAN` : 'Chưa khảo sát',
-                  note: hasOnlineBox ? 'Đồng bộ trực tiếp từ Hugo Box' : 'Theo dõi Router, AP, roaming, DNS',
-                },
-                {
-                  key: 'devices',
-                  title: 'Hugo Box & Thiết bị',
-                  state: activeBoxes.length > 0 ? `${activeBoxes.length} Box (${hasOnlineBox ? 'Online' : 'Offline'})` : '0 Box',
-                  note: 'Chỉ hiển thị thiết bị thật từ Hugo Box',
-                },
-              ].map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className="panel"
-                  style={{ textAlign: 'left', cursor: 'pointer' }}
-                  onClick={() => setActiveModule(item.key)}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <strong style={{ fontSize: 14 }}>{item.title}</strong>
-                    <span className={`badge ${item.key === 'network' && discoveredDevices.length > 0 ? 'cyan' : ''}`}>{item.state}</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)' }}>{item.note}</p>
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (activeModule === 'network' || activeModule === 'devices') && discoveredDevices.length > 0 ? (
-          <section className="panel">
-            <div className="panel-header">
-              <h2 className="panel-title">
-                <Wrench size={17} /> Thiết bị LAN thực tế từ Hugo Box ({discoveredDevices.length})
-              </h2>
-              <button type="button" className="btn" onClick={refreshHomeDetail}>
-                Làm mới từ Cloud
-              </button>
-            </div>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', textAlign: 'left' }}>
-                    <th style={{ padding: '8px 10px' }}>Địa chỉ IP</th>
-                    <th style={{ padding: '8px 10px' }}>MAC</th>
-                    <th style={{ padding: '8px 10px' }}>Phân loại</th>
-                    <th style={{ padding: '8px 10px' }}>Cổng mở</th>
-                    <th style={{ padding: '8px 10px' }}>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {discoveredDevices.map((d) => (
-                    <tr key={`${d.ip}-${d.mac}`} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                      <td className="mono" style={{ padding: '9px 10px' }}>{d.ip}</td>
-                      <td className="mono" style={{ padding: '9px 10px' }}>{d.mac}</td>
-                      <td style={{ padding: '9px 10px' }}>{d.category} <span style={{ color: 'var(--text-muted)' }}>({d.confidence})</span></td>
-                      <td className="mono" style={{ padding: '9px 10px' }}>{d.open_ports.length ? d.open_ports.join(', ') : '—'}</td>
-                      <td style={{ padding: '9px 10px' }}><span className="badge cyan">{d.state}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        ) : (
-          <section className="panel">
-            <div className="panel-header">
-              <h2 className="panel-title">
-                <Wrench size={17} /> Trạng thái module: {currentModuleDef.label}
-              </h2>
-              <span className="badge">Chưa kích hoạt thiết bị</span>
-            </div>
-            <div className="empty-state">
-              <strong>Module chưa có dữ liệu thiết bị thực tế</strong>
-              <p>
-                Theo nguyên tắc minh bạch của HUGO SMART HOME AI, giao diện không hiển thị số liệu giả lập. Hãy kết nối Hugo Box và hoàn tất khảo sát mạng / cấu hình driver tương ứng để kích hoạt module <strong>{currentModuleDef.label}</strong>.
-              </p>
-            </div>
+              )}
           </section>
         )}
       </main>
 
-      {/* Auth Modal */}
+      {/* ===== AUTH MODAL ===== */}
       {showAuthModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Đăng nhập tài khoản">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Đăng nhập">
           <div className="modal-card">
-            <div className="panel-header">
-              <h3 className="panel-title">
-                {authTab === 'login' ? 'Đăng nhập HUGO SMART HOME AI' : 'Đăng ký tài khoản mới'}
-              </h3>
-              <button type="button" className="btn btn-ghost" onClick={() => setShowAuthModal(false)}>
-                <X size={16} />
+            <div className="section-head">
+              <h2>{authTab === 'login' ? 'Đăng nhập HUGO SMART HOME AI' : 'Đăng ký tài khoản'}</h2>
+              <button type="button" className="text-btn" onClick={() => setShowAuthModal(false)}>
+                Đóng
               </button>
             </div>
 
             <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
               <button
                 type="button"
-                className={`btn ${authTab === 'login' ? 'btn-primary' : ''}`}
+                className={authTab === 'login' ? 'primary' : 'secondary'}
                 style={{ flex: 1 }}
                 onClick={() => setAuthTab('login')}
               >
@@ -589,7 +973,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                className={`btn ${authTab === 'register' ? 'btn-primary' : ''}`}
+                className={authTab === 'register' ? 'primary' : 'secondary'}
                 style={{ flex: 1 }}
                 onClick={() => setAuthTab('register')}
               >
@@ -603,7 +987,7 @@ export function App() {
                 <input
                   id="auth-phone"
                   type="tel"
-                  placeholder="0912345678"
+                  placeholder="0900000001"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   required
@@ -616,37 +1000,34 @@ export function App() {
                     <label htmlFor="auth-name">Tên hiển thị</label>
                     <input
                       id="auth-name"
-                      placeholder="Ví dụ: Anh Đức"
+                      placeholder="Tên chủ nhà"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       required
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="auth-otp">Mã xác thực OTP</label>
+                    <label htmlFor="auth-otp">Mã OTP</label>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input
                         id="auth-otp"
                         className="mono"
-                        placeholder="6 chữ số"
                         value={otp}
                         onChange={(e) => setOtp(e.target.value)}
                         style={{ flex: 1 }}
                         required
                       />
-                      <button type="button" className="btn" onClick={handleRequestOtp}>
+                      <button type="button" className="secondary" onClick={handleRequestOtp}>
                         Lấy OTP
                       </button>
                     </div>
                   </div>
-                  {devOtpHint && (
-                    <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--accent-cyan)' }}>{devOtpHint}</p>
-                  )}
+                  {devOtpHint && <p style={{ margin: '0 0 10px', color: 'var(--accent)', fontSize: 12.5 }}>{devOtpHint}</p>}
                 </>
               )}
 
               <div className="field">
-                <label htmlFor="auth-pass">Mật khẩu (tối thiểu 8 ký tự)</label>
+                <label htmlFor="auth-pass">Mật khẩu</label>
                 <input
                   id="auth-pass"
                   type="password"
@@ -657,11 +1038,9 @@ export function App() {
                 />
               </div>
 
-              {authError && (
-                <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--status-danger)' }}>{authError}</p>
-              )}
+              {authError && <p style={{ color: 'var(--danger)', fontSize: 13, margin: '0 0 10px' }}>{authError}</p>}
 
-              <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+              <button type="submit" className="primary" style={{ width: '100%' }}>
                 {authTab === 'login' ? 'Đăng nhập' : 'Xác thực & Tạo tài khoản'}
               </button>
             </form>

@@ -1,0 +1,49 @@
+:root,
+[data-theme='dark'] {
+  --canvas: #06172b;
+  --sidebar-top: #0b223a;
+  --sidebar-bottom: #071b30;
+  --header: #061526;
+  --panel: #082137;
+  --panel-bottom: #04192b;
+  --border: #27516b;
+  --border-strong: #4792b6;
+  --accent: #59e0fa;
+  --accent-soft: #a4e5f2;
+  --text: #f3f8fc;
+  --text-secondary: #bed2e2;
+  --muted: #829bb1;
+  --primary-start: #008dec;
+  --primary-end: #0161ce;
+  --success: #12de7d;
+  --warning: #ffcf38;
+  --danger: #ff4151;
+  --neutral-control: #294359;
+  --radius-tile: 14px;
+  --radius-camera: 12px;
+  --radius-button: 11px;
+  --radius-nav: 10px;
+  --font: 'Be Vietnam Pro', 'Segoe UI', Arial, system-ui, sans-serif;
+}
+
+[data-theme='light'] {
+  --canvas: #edf3fa;
+  --sidebar-top: #0b223a;
+  --sidebar-bottom: #071b30;
+  --header: #ffffff;
+  --panel: #ffffff;
+  --panel-bottom: #f4f8fd;
+  --border: #c5d7e8;
+  --border-strong: #0284c7;
+  --accent: #0284c7;
+  --accent-soft: #0369a1;
+  --text: #0a1f3c;
+  --text-secondary: #365272;
+  --muted: #607b99;
+  --primary-start: #0284c7;
+  --primary-end: #0369a1;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --neutral-control: #dce7f3;
+}
