@@ -13,7 +13,7 @@ Hugo Server (`Python 3.12+` + `FastAPI` + `SQLite` + `go2rtc`) được thiết 
 | **Linux ARM64** (Orange Pi / Raspberry Pi / SBC) | `systemd` | Tốt (native) | Ưu tiên kiểm tra giải mã phần cứng V4L2/RKMPP, nhiệt độ & nguồn ổn định | Sẵn sàng thiết kế |
 | **Linux x86-64 / Mini PC** (N100 / x86 tiết kiệm điện) | `systemd` | Tốt (native) | Hiệu năng mạnh nhất cho nhiều luồng camera & AI local; kiểm tra điện năng | Sẵn sàng thiết kế |
 | **TV Box Linux / Armbian tương thích** | `systemd` | Phụ thuộc ROM | Kiểm tra ổn định Wi-Fi/Ethernet, tản nhiệt và eMMC | Chờ khảo sát thiết bị thật |
-| **Android + Termux** (thử nghiệm) | `runit` (`termux-services`) | Cần mở khóa màn hình sau reboot (FBE) | Cấm bind port `<1024`, quản lý pin OEM (`o-kill`), không tự tạo Captive Portal ổn định | Đã biết rõ từ `Hugo Server` cũ |
+| **Android + Termux** (thử nghiệm) | `runit` (`termux-services`) | Cần mở khóa màn hình sau reboot (FBE) | Cấm bind port `<1024`, quản lý pin OEM, Android 14 Phantom Process Killer (đã tắt qua ADB), không tự tạo Captive Portal ổn định | **Đã khảo sát thật: Samsung SM-A528B** (`docs/survey/HUGO_BOX_TEST_DEVICE_SM_A528B.md`) |
 
 > [!IMPORTANT]
 > Khi chủ dự án cung cấp thiết bị Hugo Box thử nghiệm ở **Bước 10**, đội ngũ sẽ chạy quy trình khảo sát phần cứng đầy đủ (CPU, kiến trúc, RAM, bộ nhớ, HĐH, Wi-Fi/Ethernet, khả năng giải mã video, chạy nền, tự khởi động, nhiệt độ, điện năng) trước khi chọn phương án cài đặt và trước khi đề xuất cấu hình thương mại tối thiểu sau 30 ngày thử nghiệm.

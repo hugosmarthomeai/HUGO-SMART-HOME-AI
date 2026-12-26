@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 from hugo_server.config import EdgeSettings
 from hugo_server.main import create_app

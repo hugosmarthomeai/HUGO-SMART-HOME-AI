@@ -25,3 +25,6 @@
   - `drivers/hugo_drivers/` (`base.py`, `gate_tmt_protocol.py`) và `modules/hugo_modules/` (`digital_twin.py`, `smart_gate.py`, `camera_center.py`).
   - `ai/hugo_ai/` (`provider_gateway.py`, `control_pipeline.py`, `automation_engine.py`).
   - Toàn bộ bộ test Python `edge/tests` + `tests/`: **12/12 PASS**.
+- Hoàn thiện Bước 10 & Bộ cài xuất xưởng (`installer/`):
+  - Xây dựng `installer/install-hugo-box.sh`, `installer/uninstall-hugo-box.sh`, `installer/ota_verifier.py` (SHA-256 + Ed25519 + rollback tự động, `pytest` 14/14 PASS trên Windows).
+  - Khảo sát và cài đặt thực tế lên Hugo Box thử nghiệm #1 (**Samsung SM-A528B**, Android 14, Termux `0.118.3`, Python `3.14.11` `aarch64`): chuyển Edge ASGI sang `Starlette` + `Uvicorn` thuần Python (loại bỏ phụ thuộc biên dịch Rust `pydantic-core` trên Android ARM64); xác minh trực tiếp trên thiết bị thật (`pytest` 5/5 PASS, `/health` & `/api/v1/box/status` HTTP 200, outbound Cloud API HTTP 200, `SHADOW_MODE=true`).
