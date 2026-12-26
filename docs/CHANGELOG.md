@@ -18,3 +18,10 @@
 - Hoàn thiện Bước 9:
   - `cloud/api/`: Bổ sung xác thực Hugo Box (`X-Box-Serial` + Bearer token hash), `POST /api/v1/box/telemetry`, `GET /api/v1/box/ws` (Durable Object `BoxGateway` WebSocket), xoay vòng token Box (`rotate-token`), và quản lý phiên hỗ trợ kỹ thuật tạm thời theo whitelist scope (`support-sessions`). `vitest` 5/5 PASS.
   - `edge/hugo_server/`: Bổ sung `cloud_link.py` (kết nối outbound telemetry + hàng đợi sự kiện offline SQLite) và `watchdog.py` (tự phục hồi có giới hạn số lần restart). `pytest` 5/5 PASS.
+- Hoàn thiện triển khai Cloudflare Free Tier & GitHub Private (Bước 5):
+  - D1 `hugo-smart-db`, Workers `https://hugo-smart-api.hugo-smart-api.workers.dev` (`HTTP 200`), Pages `https://hugo-smart-home-ai.pages.dev` (`HTTP 200`) và `https://hugo-smart-admin.pages.dev` (`HTTP 200`).
+  - Liên kết & đẩy mã nguồn lên GitHub Private `hugosmarthomeai/HUGO-SMART-HOME-AI`.
+- Hoàn thiện lõi Bước 11 & Bước 12 (Unit Verified):
+  - `drivers/hugo_drivers/` (`base.py`, `gate_tmt_protocol.py`) và `modules/hugo_modules/` (`digital_twin.py`, `smart_gate.py`, `camera_center.py`).
+  - `ai/hugo_ai/` (`provider_gateway.py`, `control_pipeline.py`, `automation_engine.py`).
+  - Toàn bộ bộ test Python `edge/tests` + `tests/`: **12/12 PASS**.
