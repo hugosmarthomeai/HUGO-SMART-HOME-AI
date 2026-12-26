@@ -429,16 +429,20 @@ img {
 .top-area {
   display: grid;
   grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   height: clamp(320px, 42.2vh, 445px);
   margin-right: 10px;
   min-width: 0;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .hero {
   position: relative;
   overflow: hidden;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   isolation: isolate;
 }
@@ -578,6 +582,8 @@ img {
   display: flex;
   flex-direction: column;
   padding: 9px 10px 12px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .camera-grid {
@@ -587,6 +593,7 @@ img {
   gap: 10px;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 .camera-tile {
@@ -604,6 +611,14 @@ img {
   justify-content: center;
   align-items: center;
   gap: 6px;
+}
+
+.camera-tile > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .camera-placeholder-icon {
